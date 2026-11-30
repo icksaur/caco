@@ -46,11 +46,17 @@ interface SessionWatcher {
  *  the hardcoded EXCLUDED_DIRS list. Used at watcher construction; not
  *  reloaded mid-run (see docs/spec-files-applet-edits.md). */
 async function buildIgnoredPredicate(repoRoot: string): Promise<(p: string) => boolean> {
-  let ig: Ignore | null = null;
+  let gitignore: string | null = null;
   try {
-    const gitignoreContent = await readFile(join(repoRoot, '.gitignore'), 'utf-8');
-    ig = ignore().add(gitignoreContent);
+    gitignore = await readFile(join(repoRoot, '.gitignore'), 'utf-8');
   } catch { /* no .gitignore */ }
+  return makeIgnoredPredicate(repoRoot, gitignore);
+}
+
+/** The ignore rule itself, pure: a path under `repoRoot` is ignored when any
+ *  segment is in EXCLUDED_DIRS or `.gitignore` matches it. */
+export function makeIgnoredPredicate(repoRoot: string, gitignore: string | null): (p: string) => boolean {
+  const ig: Ignore | null = gitignore === null ? null : ignore().add(gitignore);
 
   return (absPath: string): boolean => {
     // Normalize both sides to POSIX before comparing: chokidar can report

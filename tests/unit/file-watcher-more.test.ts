@@ -1,97 +1,117 @@
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { EventEmitter } from 'events';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { randomUUID } from 'crypto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFileWatcher, type FileWatcher } from '../../src/file-watcher.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const scratchRoots: string[] = [];
-const watchers: FileWatcher[] = [];
+/**
+ * Deterministic: the ignore rule is a pure function, and chokidar is replaced by
+ * a fake emitter, so no test depends on real filesystem event timing.
+ */
 
-function scratchDir(name: string): string {
-  const dir = join(tmpdir(), 'caco-file-watcher-test', `${name}-${randomUUID()}`);
-  mkdirSync(dir, { recursive: true });
-  scratchRoots.push(dir);
-  return dir;
-}
+const chokidarFake = vi.hoisted(() => ({
+  watch: vi.fn(),
+  last: null as null | { path: string; opts: { ignored: (p: string) => boolean; ignoreInitial: boolean; followSymlinks: boolean }; emitter: import('events').EventEmitter & { close: ReturnType<typeof vi.fn> } },
+}));
+vi.mock('chokidar', () => ({ default: { watch: chokidarFake.watch } }));
 
-async function waitForReady(root: string, onChange: ReturnType<typeof vi.fn>): Promise<void> {
-  for (let i = 0; i < 10; i++) {
-    writeFileSync(join(root, `.watch-ready-${i}`), `${i}\n`);
-    try {
-      await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 300 });
-      onChange.mockClear();
-      return;
-    } catch {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-  }
-  throw new Error('file watcher did not observe readiness probe');
-}
+import { createFileWatcher, makeIgnoredPredicate } from '../../src/file-watcher.js';
 
-afterEach(() => {
-  for (const watcher of watchers) {
-    watcher.detach('s1');
-    watcher.detach('s2');
-    watcher.detach('ignored');
-  }
-  watchers.length = 0;
-  for (const dir of scratchRoots.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
+describe('makeIgnoredPredicate', () => {
+  const root = 'C:\\repo';
+  const ignored = makeIgnoredPredicate(root, 'ignored.txt\n*.log\n');
+
+  it('ignores excluded directories at any depth', () => {
+    expect(ignored('C:\\repo\\node_modules')).toBe(true);
+    expect(ignored('C:\\repo\\node_modules\\pkg\\index.js')).toBe(true);
+    expect(ignored('C:\\repo\\packages\\app\\node_modules\\x.js')).toBe(true);
+    expect(ignored('C:\\repo\\.git\\HEAD')).toBe(true);
+    expect(ignored('C:\\repo\\src\\dist\\a.js')).toBe(true);
+  });
+
+  it('applies .gitignore rules', () => {
+    expect(ignored('C:\\repo\\ignored.txt')).toBe(true);
+    expect(ignored('C:\\repo\\sub\\trace.log')).toBe(true);
+  });
+
+  it('keeps ordinary files, the root itself, and paths outside the root', () => {
+    expect(ignored('C:\\repo\\visible.txt')).toBe(false);
+    expect(ignored('C:\\repo\\src\\node_modules_notes.md')).toBe(false);
+    expect(ignored('C:\\repo')).toBe(false);
+    expect(ignored('D:\\other\\node_modules\\x')).toBe(false);
+  });
+
+  it('matches whatever separator chokidar reports (Windows regression)', () => {
+    expect(ignored('C:/repo/node_modules/pkg.txt')).toBe(true);
+    expect(ignored('C:/repo/ignored.txt')).toBe(true);
+    expect(ignored('C:/repo/visible.txt')).toBe(false);
+  });
+
+  it('works without a .gitignore', () => {
+    const p = makeIgnoredPredicate('/repo', null);
+    expect(p('/repo/ignored.txt')).toBe(false);
+    expect(p('/repo/build/out.js')).toBe(true);
+  });
 });
 
 describe('createFileWatcher', () => {
-  it('tracks attach, idempotent reattach, and detach state', async () => {
-    const root = scratchDir('file-watcher-state');
-    const watcher = createFileWatcher();
-    watchers.push(watcher);
-    const onChange = vi.fn();
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'caco-file-watcher-'));
+    chokidarFake.watch.mockReset();
+    chokidarFake.watch.mockImplementation((path: string, opts: never) => {
+      const emitter = Object.assign(new EventEmitter(), { close: vi.fn(async () => {}) });
+      chokidarFake.last = { path, opts, emitter };
+      return emitter;
+    });
+  });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
-    await expect(watcher.attach('s1', root, onChange)).resolves.toBe(true);
-    await expect(watcher.attach('s1', root, onChange)).resolves.toBe(true);
-
-    expect(watcher.isWatching('s1')).toBe(true);
-    watcher.detach('s1');
-    expect(watcher.isWatching('s1')).toBe(false);
-    watcher.detach('s1');
-    expect(watcher.isWatching('s1')).toBe(false);
+  it('watches the repo root with the repo .gitignore applied', async () => {
+    writeFileSync(join(root, '.gitignore'), 'secret.txt\n');
+    const w = createFileWatcher();
+    await expect(w.attach('s1', root, vi.fn())).resolves.toBe(true);
+    const { path, opts } = chokidarFake.last!;
+    expect(path).toBe(root);
+    expect(opts.ignoreInitial).toBe(true);
+    expect(opts.followSymlinks).toBe(false);
+    expect(opts.ignored(join(root, 'secret.txt'))).toBe(true);
+    expect(opts.ignored(join(root, 'node_modules', 'a.js'))).toBe(true);
+    expect(opts.ignored(join(root, 'visible.txt'))).toBe(false);
   });
 
-  it('fires the change callback for real file mutations', async () => {
-    const root = scratchDir('file-watcher-change');
-    const watchedFile = join(root, 'watched.txt');
-    writeFileSync(watchedFile, 'before\n');
-    const watcher = createFileWatcher();
-    watchers.push(watcher);
+  it('calls onChange for every watcher event', async () => {
     const onChange = vi.fn();
-
-    await expect(watcher.attach('s2', root, onChange)).resolves.toBe(true);
-    await waitForReady(root, onChange);
-    writeFileSync(watchedFile, 'after\n');
-
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 2000 });
+    const w = createFileWatcher();
+    await w.attach('s1', root, onChange);
+    chokidarFake.last!.emitter.emit('all', 'change', join(root, 'a.txt'));
+    chokidarFake.last!.emitter.emit('all', 'add', join(root, 'b.txt'));
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 
-  it('honors hardcoded excluded directories and .gitignore rules', async () => {
-    const root = scratchDir('file-watcher-ignore');
-    writeFileSync(join(root, '.gitignore'), 'ignored.txt\n');
-    mkdirSync(join(root, 'node_modules'), { recursive: true });
-    writeFileSync(join(root, 'visible.txt'), 'before\n');
-    writeFileSync(join(root, 'ignored.txt'), 'before\n');
-    writeFileSync(join(root, 'node_modules', 'pkg.txt'), 'before\n');
-    const watcher = createFileWatcher();
-    watchers.push(watcher);
-    const onChange = vi.fn();
+  it('is idempotent per session and detaches cleanly', async () => {
+    const w = createFileWatcher();
+    await w.attach('s1', root, vi.fn());
+    await w.attach('s1', root, vi.fn());
+    expect(chokidarFake.watch).toHaveBeenCalledTimes(1);
+    expect(w.isWatching('s1')).toBe(true);
+    w.detach('s1');
+    expect(chokidarFake.last!.emitter.close).toHaveBeenCalledTimes(1);
+    expect(w.isWatching('s1')).toBe(false);
+    w.detach('s1');
+  });
 
-    await expect(watcher.attach('ignored', root, onChange)).resolves.toBe(true);
-    await waitForReady(root, onChange);
-    writeFileSync(join(root, 'ignored.txt'), 'after\n');
-    writeFileSync(join(root, 'node_modules', 'pkg.txt'), 'after\n');
-    await new Promise(resolve => setTimeout(resolve, 300));
-    expect(onChange).not.toHaveBeenCalled();
+  it('detaches on a watcher error, so the poller falls back to timers', async () => {
+    const w = createFileWatcher();
+    await w.attach('s1', root, vi.fn());
+    chokidarFake.last!.emitter.emit('error', new Error('ENOSPC'));
+    expect(w.isWatching('s1')).toBe(false);
+  });
 
-    writeFileSync(join(root, 'visible.txt'), 'after\n');
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  it('reports false when chokidar cannot be constructed', async () => {
+    chokidarFake.watch.mockImplementation(() => { throw new Error('boom'); });
+    const w = createFileWatcher();
+    await expect(w.attach('s1', root, vi.fn())).resolves.toBe(false);
+    expect(w.isWatching('s1')).toBe(false);
   });
 });

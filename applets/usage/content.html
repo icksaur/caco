@@ -2,6 +2,10 @@
   <div class="usage-header">
     <h1 class="usage-title">Usage</h1>
     <span id="usage-summary" class="usage-summary"></span>
+    <span class="usage-views" role="group" aria-label="Window">
+      <button id="usage-view-7d" class="usage-view" data-view="7d" title="Past 7 days, one bar per hour">7 days</button>
+      <button id="usage-view-30d" class="usage-view" data-view="30d" title="Past 30 UTC days, one bar per day">30 days</button>
+    </span>
     <button id="usage-refresh" class="usage-refresh" title="Refresh">Refresh</button>
   </div>
 
@@ -10,7 +14,7 @@
   <div id="usage-empty" class="usage-status" style="display: none;">No usage recorded in this window.</div>
 
   <div id="usage-chart-wrap" class="usage-chart-wrap" style="display: none;">
-    <div class="usage-chart-caption">Credits per hour · past 7 days</div>
+    <div id="usage-chart-caption" class="usage-chart-caption">Credits per hour · past 7 days</div>
     <div id="usage-chart" class="usage-chart"></div>
     <div id="usage-legend" class="usage-legend" style="display: none;"></div>
   </div>

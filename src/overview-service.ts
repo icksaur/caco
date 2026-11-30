@@ -5,6 +5,7 @@
  * calls this in process; it never makes an HTTP request to its own instance.
  */
 
+import { cachedUsageSummary, type UsageSummary } from './usage-store.js';
 import { collectOverviewInputs, realOverviewSources, type OverviewContextMode, type OverviewSources } from './session-overview-io.js';
 import {
   buildSessionOverview, mergeSessionOverviews,
@@ -27,6 +28,8 @@ export interface OverviewInstanceStatus {
   reason?: string;
   counts?: SessionOverview['counts'];
   wakeLoopEnabled?: boolean;
+  /** The instance's own 30-day usage (spec-usage-month). */
+  usage?: UsageSummary;
 }
 
 export interface OverviewResult {
@@ -38,6 +41,8 @@ export interface OverviewResult {
   generatedAt: string;
   show: OverviewShow;
   wakeLoopEnabled: boolean;
+  /** This instance's own 30-day usage (spec-usage-month). */
+  usage?: UsageSummary;
   /** `scope=all` only: one per instance, this one first. */
   instances?: OverviewInstanceStatus[];
   counts: SessionOverview['counts'];
@@ -49,6 +54,19 @@ export interface OverviewServiceDeps {
   fanout?: Partial<FanoutOptions>;
   env?: Record<string, string | undefined>;
   now?: () => number;
+  /** This instance's usage summary; defaults to the cached 30-day summary. */
+  usage?: (now: number) => UsageSummary;
+}
+
+export const USAGE_SUMMARY_DAYS = 30;
+
+/** Usage never fails the overview (spec-usage-month Invariant 4). */
+function localUsage(deps: OverviewServiceDeps, now: number): UsageSummary | undefined {
+  try {
+    return (deps.usage ?? (t => cachedUsageSummary(USAGE_SUMMARY_DAYS, t)))(now);
+  } catch {
+    return undefined;
+  }
 }
 
 /** `brief` keeps the last user and assistant excerpts; `full` adds error and event type. */
@@ -64,10 +82,11 @@ export async function computeOverview(q: OverviewQuery, deps: OverviewServiceDep
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
   const inputs = await collectOverviewInputs((deps.sources ?? realOverviewSources)(), { context: q.context });
+  const usage = localUsage(deps, now());
   if (q.scope === 'local') {
     const ov = buildSessionOverview(inputs, now(), { show: q.show, keys: q.keys });
     applyContextMode(ov.entries, q.context);
-    return { ...ov, scope: 'local', coverage: 'complete' };
+    return { ...ov, ...(usage && { usage }), scope: 'local', coverage: 'complete' };
   }
   // Hub: classify locally unfiltered, fetch peers, merge, then filter.
   const local = buildSessionOverview(inputs, now(), { show: 'all' });
@@ -101,12 +120,14 @@ export async function computeOverview(q: OverviewQuery, deps: OverviewServiceDep
     generatedAt: local.generatedAt,
     show: q.show,
     wakeLoopEnabled: local.wakeLoopEnabled,
+    ...(usage && { usage }),
     instances: [
-      { instance: { ...local.instance, self: true }, status: 'ok', fetchedAt: local.generatedAt, counts: local.counts },
+      { instance: { ...local.instance, self: true }, status: 'ok', fetchedAt: local.generatedAt, counts: local.counts, ...(usage && { usage }) },
       ...results.map(r => ({
         instance: r.instance, status: r.status, fetchedAt: r.fetchedAt,
         ...(r.reason && { reason: r.reason }),
         ...(r.overview && { counts: r.overview.counts, wakeLoopEnabled: r.overview.wakeLoopEnabled }),
+        ...(r.overview?.usage && { usage: r.overview.usage }),
       })),
     ],
     counts: merged.counts,

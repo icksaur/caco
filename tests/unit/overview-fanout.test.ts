@@ -229,6 +229,22 @@ describe('validateOverviewPayload', () => {
     }
   });
 
+  it('keeps a valid peer usage summary, drops a malformed one, and accepts none (spec-usage-month U5)', () => {
+    const usage = { days: 30, credits: 12.5, requests: 4, unpricedRequests: 1, partialRequests: 0, last7Credits: 3, activeDays: 2, peak: { day: '2026-11-20', credits: 9 } };
+    const withUsage = { ...base(), usage };
+    const ok = validateOverviewPayload(withUsage);
+    expect(ok.ok && ok.value.usage).toEqual(usage);
+    for (const badUsage of [{ ...usage, credits: -1 }, { ...usage, peak: { day: 'x', credits: 1 } }, { ...usage, requests: 'many' }, 'lots']) {
+      const r = validateOverviewPayload({ ...base(), usage: badUsage });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.value.usage).toBeUndefined();
+    }
+    const none = validateOverviewPayload(base());
+    expect(none.ok && 'usage' in none.value).toBe(false);
+    const nullPeak = validateOverviewPayload({ ...base(), usage: { ...usage, peak: null } });
+    expect(nullPeak.ok && nullPeak.value.usage?.peak).toBeNull();
+  });
+
   it('rejects null entries and a null instance', () => {
     expect(validateOverviewPayload({ ...base(), entries: [null] }).ok).toBe(false);
     expect(validateOverviewPayload({ ...base(), instance: null }).ok).toBe(false);

@@ -108,6 +108,24 @@ describe('GET /api/overview', () => {
     expect(dispatchMessage).not.toHaveBeenCalled();
   });
 
+  it('carries this instance\'s usage summary, and survives a usage failure (spec-usage-month U4, U5)', async () => {
+    const { appendUsageRecord } = await import('../../src/usage-store.js');
+    const day = new Date().toISOString();
+    appendUsageRecord({ ts: day, sessionId: 's', model: 'm', contextWindow: 1, inputTokens: 1, cachedTokens: 0, outputTokens: 1, inputTokenCost: 1, cachedTokenCost: 1, outputTokenCost: 1, requestCredits: 2.5, turns: 1 });
+    const { _resetUsageSummaryCache } = await import('../../src/usage-store.js');
+    _resetUsageSummaryCache();
+    const local = await (await fetch(`${base}/overview?scope=local&context=none`)).json();
+    expect(local.usage).toMatchObject({ days: 30, credits: 2.5, requests: 1, activeDays: 1 });
+    const all = await (await fetch(`${base}/overview?scope=all&context=none`)).json();
+    expect(all.instances[0]).toMatchObject({ instance: { self: true }, usage: { credits: 2.5 } });
+    const { computeOverview } = await import('../../src/overview-service.js');
+    const failed = await computeOverview({ scope: 'local', show: 'all', context: 'none' }, { usage: () => { throw new Error('disk'); } });
+    expect(failed.usage).toBeUndefined();
+    expect(failed.counts.total).toBe(2);
+    rmSync(join(env.home, 'metrics'), { recursive: true, force: true });
+    _resetUsageSummaryCache();
+  });
+
   it('returns the instance, schemaVersion, no-store, and excludes archived sessions', async () => {
     const res = await fetch(`${base}/overview`);
     expect(res.headers.get('cache-control')).toBe('no-store');

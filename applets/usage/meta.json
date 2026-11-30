@@ -1,7 +1,7 @@
 {
   "slug": "usage",
   "name": "Usage",
-  "description": "System-wide usage metrics — hourly credit consumption for the past week",
+  "description": "System-wide usage metrics — credit consumption for the past 7 days by hour or 30 days by UTC day",
   "params": {},
   "createdAt": "2026-07-07T00:00:00.000Z",
   "updatedAt": "2026-07-07T00:00:00.000Z",

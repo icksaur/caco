@@ -1,14 +1,31 @@
 /**
- * Usage applet — hourly credit consumption for the past week.
- * Reads GET /api/usage/hourly?days=7 and renders one bar per UTC hour (labelled
- * in local time). A priced bar's height scales to credits and splits into
+ * Usage applet — credit consumption: 7 days by hour (GET /api/usage/hourly?days=7,
+ * one bar per UTC hour, labelled in local time) or 30 days by UTC day
+ * (GET /api/usage/daily?days=30, spec-usage-month). The choice is kept in
+ * localStorage under caco:usage:view. A priced bar's height scales to credits and splits into
  * per-model segments when the hour ran more than one model; an all-unpriced hour
  * (credits === null but nonzero tokens) is marked distinctly so it never reads
  * as zero spend, and an hour that priced only some turns carries a partial mark.
  * View-only. See docs/spec-usage-metrics.md.
  */
 
-const USAGE_DAYS = 7;
+const VIEW_KEY = 'caco:usage:view';
+const VIEWS = {
+  '7d': { days: 7, url: 'api/usage/hourly?days=7', caption: 'Credits per hour · past 7 days', label: b => fmtHourLabel(b.hour) },
+  '30d': { days: 30, url: 'api/usage/daily?days=30', caption: 'Credits per UTC day · past 30 days', label: b => `${b.day} (UTC day)` },
+};
+
+/** The saved view, or '7d' for anything unknown. */
+function readView() {
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    return v && Object.prototype.hasOwnProperty.call(VIEWS, v) ? v : '7d';
+  } catch {
+    return '7d';
+  }
+}
+
+let currentView = '7d';
 
 function el(id) { return document.getElementById(id); }
 
@@ -50,7 +67,7 @@ function modelSegments(bucket) {
     .sort((a, b) => b[1] - a[1]);
 }
 
-function renderChart(payload) {
+function renderChart(payload, view = VIEWS[currentView]) {
   const buckets = (payload && payload.buckets) || [];
   const chart = el('usage-chart');
   chart.innerHTML = '';
@@ -67,8 +84,8 @@ function renderChart(payload) {
   // nano-AIU is CAPI's own billing unit, NOT credits — labelled separately so the
   // two are never read as the same quantity.
   el('usage-summary').textContent = anyNanoAiu
-    ? `${fmtCredits(totalCredits)} cr · ${totalNanoAiu.toLocaleString()} nano-AIU over ${USAGE_DAYS}d`
-    : `${fmtCredits(totalCredits)} cr over ${USAGE_DAYS}d`;
+    ? `${fmtCredits(totalCredits)} cr · ${totalNanoAiu.toLocaleString()} nano-AIU over ${view.days}d`
+    : `${fmtCredits(totalCredits)} cr over ${view.days}d`;
 
   if (!anyActivity) {
     show('empty');
@@ -107,7 +124,7 @@ function renderChart(payload) {
       seenModels.set(segments[0][0], modelHue(segments[0][0]));
     }
 
-    const parts = [fmtHourLabel(b.hour)];
+    const parts = [view.label(b)];
     if (typeof b.credits === 'number') parts.push(`${fmtCredits(b.credits)} cr`);
     if (unpriced) parts.push('unpriced');
     if (partial) parts.push(`${b.partialRequests} partial request${b.partialRequests !== 1 ? 's' : ''}`);
@@ -150,13 +167,24 @@ function renderLegend(seenModels, anyPartial) {
   legend.style.display = legend.childElementCount > 0 ? 'flex' : 'none';
 }
 
+function setView(view) {
+  currentView = Object.prototype.hasOwnProperty.call(VIEWS, view) ? view : '7d';
+  try { localStorage.setItem(VIEW_KEY, currentView); } catch { /* storage unavailable */ }
+  for (const btn of document.querySelectorAll('.usage-view')) {
+    btn.classList.toggle('active', btn.dataset.view === currentView);
+    btn.setAttribute('aria-pressed', btn.dataset.view === currentView ? 'true' : 'false');
+  }
+  el('usage-chart-caption').textContent = VIEWS[currentView].caption;
+}
+
 async function loadUsage() {
+  const view = VIEWS[currentView];
   show('loading');
   try {
-    const res = await fetch(`api/usage/hourly?days=${USAGE_DAYS}`);
+    const res = await fetch(view.url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
-    renderChart(payload);
+    renderChart(payload, view);
   } catch (err) {
     show('error');
     el('usage-error').textContent = `Failed to load usage: ${err.message}`;
@@ -165,6 +193,10 @@ async function loadUsage() {
 
 function init() {
   el('usage-refresh').addEventListener('click', loadUsage);
+  for (const btn of document.querySelectorAll('.usage-view')) {
+    btn.addEventListener('click', () => { setView(btn.dataset.view); loadUsage(); });
+  }
+  setView(readView());
   loadUsage();
 }
 

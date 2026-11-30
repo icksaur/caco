@@ -2,6 +2,7 @@
  * Usage metrics HTTP surface — read-only queries over the durable usage store.
  *
  *   GET /api/usage/hourly?days=N      → { from, to, buckets: HourlyBucket[] }
+ *   GET /api/usage/daily?days=N       → { from, to, days, buckets: DailyBucket[] } (UTC days, default 30)
  *   GET /api/usage/records?from&to&limit → { from, to, records } | 400
  *
  * Query parsing is pure + exported (parseHourlyQuery/parseRecordsQuery) so the
@@ -9,12 +10,13 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { aggregateHourly, readUsageRecords, type HourlyBucket } from '../usage-store.js';
+import { aggregateHourly, aggregateDaily, dailyWindow, readUsageRecords, type HourlyBucket, type DailyBucket } from '../usage-store.js';
 import type { UsageRecord } from '../usage-metrics.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 90;
 const DEFAULT_DAYS = 7;
+const DEFAULT_DAILY_DAYS = 30;
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 5000;
 
@@ -76,6 +78,17 @@ export function getHourlyPayload(
   return { from, to, buckets: aggregateHourly(from, to) };
 }
 
+/** Backing handler for GET /usage/daily: `days` UTC calendar days ending with
+ *  today (spec-usage-month). Bad/absent days → 30; clamped to [1, MAX_DAYS]. */
+export function getDailyPayload(
+  query: { days?: string },
+  now: number = Date.now(),
+): { from: string; to: string; days: number; buckets: DailyBucket[] } {
+  const parsed = Number.parseInt(query.days ?? '', 10);
+  const days = Number.isFinite(parsed) ? clamp(parsed, 1, MAX_DAYS) : DEFAULT_DAILY_DAYS;
+  return { ...dailyWindow(days, now), days, buckets: aggregateDaily(days, now) };
+}
+
 /** Backing handler for GET /usage/records. Returns { error } on a bad window.
  *  Yields the MOST RECENT `limit` records (newest first) so an investigation
  *  query never silently hides the latest activity, plus a `truncated` flag. */
@@ -95,6 +108,10 @@ const router = Router();
 
 router.get('/usage/hourly', (req: Request, res: Response) => {
   res.json(getHourlyPayload(req.query as { days?: string }));
+});
+
+router.get('/usage/daily', (req: Request, res: Response) => {
+  res.json(getDailyPayload(req.query as { days?: string }));
 });
 
 router.get('/usage/records', (req: Request, res: Response) => {

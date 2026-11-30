@@ -9,6 +9,7 @@
  * decides what is returned, and omissions are counted. No I/O, no clock.
  */
 
+import type { UsageSummary } from './usage-store.js';
 import type { SessionKind, SessionMeta, WakeState, WakeCounters, WakeRun, WakeDefer, WakePendingRun } from './session-meta-store.js';
 import type { LastContext, TailResult } from './sdk-session-tail.js';
 import { needsTriage, offerAtOf, PAGER_MAX_OFFER_AGE_MS, type PagerSessionInput } from './pager-view.js';
@@ -130,6 +131,9 @@ export interface SessionOverview {
     archivedExcluded: number;
   };
   entries: OverviewEntry[];
+  /** This instance's own usage over the last 30 UTC days (spec-usage-month).
+   *  Absent when it could not be computed, or from an older peer. */
+  usage?: UsageSummary;
 }
 
 const DEFAULT_WAKE_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000;

@@ -6,6 +6,7 @@
  * comes from the same collection pass as `page: 1`.
  */
 
+import type { UsageSummary } from './usage-store.js';
 import { defineTool } from '@github/copilot-sdk';
 import { z } from 'zod';
 import { compareEntries, OVERVIEW_SHOWS, type OverviewEntry, type OverviewShow, type WaitReason } from './session-overview.js';
@@ -198,6 +199,45 @@ export interface RenderedPage {
 
 const nameOf = (n: string | undefined, fallback: string) => clipChars(n || fallback, HEADER_NAME_MAX);
 
+/** Credits for display (spec-usage-month): whole at 100+, one decimal from 1,
+ *  two below 1. Sums are always taken on raw values before this. */
+export function fmtCredits(n: number): string {
+  if (n === 0) return '0';
+  if (n >= 100) return Math.round(n).toLocaleString('en-US');
+  if (n >= 1) return n.toFixed(1);
+  return n.toFixed(2);
+}
+
+/** The usage segment: total first (so clipping keeps it), then at most
+ *  HEADER_MAX_INSTANCES instances. */
+export function usageSegment(r: OverviewResult): string | null {
+  const rows = r.instances
+    ? r.instances.map(i => ({ name: nameOf(i.instance.name, i.instance.id?.slice(0, 8) || i.instance.origin || '?'), usage: i.usage }))
+    : [{ name: nameOf(r.instance.name, r.instance.id.slice(0, 8)), usage: r.usage }];
+  if (!rows.some(x => x.usage)) return null;
+  const one = (u: UsageSummary) => {
+    const extra = [
+      `7d ${fmtCredits(u.last7Credits)}`,
+      `${u.activeDays} active day${u.activeDays === 1 ? '' : 's'}`,
+      ...(u.peak ? [`peak ${fmtCredits(u.peak.credits)} on ${u.peak.day.slice(5)}`] : []),
+      ...(u.unpricedRequests ? [`${u.unpricedRequests} unpriced`] : []),
+      ...(u.partialRequests ? [`${u.partialRequests} partial`] : []),
+    ];
+    return `${fmtCredits(u.credits)} cr (${extra.join(', ')})`;
+  };
+  const parts: string[] = [];
+  const reported = rows.filter(x => x.usage).map(x => x.usage!);
+  if (rows.length > 1) {
+    const total = reported.reduce((s, u) => s + u.credits, 0);
+    const last7 = reported.reduce((s, u) => s + u.last7Credits, 0);
+    parts.push(`total ${fmtCredits(total)} cr (7d ${fmtCredits(last7)})`);
+  }
+  const shown = rows.slice(0, HEADER_MAX_INSTANCES);
+  for (const x of shown) parts.push(`${x.name} ${x.usage ? one(x.usage) : 'n/a'}`);
+  if (rows.length > shown.length) parts.push(`and ${rows.length - shown.length} more`);
+  return `usage 30d (UTC days): ${parts.join('; ')}`;
+}
+
 function header(r: OverviewResult, info: { page: number; pages: number; recollected?: boolean }): string {
   // Fixed-size facts first; the instance list (which grows with peers) last, so
   // clipping the line to its budget only ever shortens that list.
@@ -216,6 +256,8 @@ function header(r: OverviewResult, info: { page: number; pages: number; recollec
   }
   if (r.note) parts.push(`note: ${clipChars(r.note, 200)}`);
   if (info.recollected) parts.push('recollected: the earlier pass had expired (60 s), so pages may differ from what you saw before');
+  const usage = usageSegment(r);
+  if (usage) parts.push(usage);
   if (r.instances) {
     // Totals by status first, then names: clipping can only cut names.
     const by = new Map<string, number>();

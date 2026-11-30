@@ -6,6 +6,7 @@
  * malformed or impostor peer never fails the call.
  */
 
+import type { UsageSummary } from './usage-store.js';
 import type { CacoPeer } from './peer-store.js';
 import { normalizeOrigin, isLoopbackOrigin } from './peer-store.js';
 import {
@@ -259,10 +260,39 @@ export function validateOverviewPayload(v: unknown): { ok: true; value: SessionO
       counts,
       entries: arr(o.entries, 'bad envelope', MAX_ENTRIES).map(e => cleanEntry(e, inst)),
     };
+    // Optional and never fatal: a malformed usage summary is dropped, the peer kept.
+    const usage = cleanUsage(o.usage);
+    if (usage) value.usage = usage;
     return { ok: true, value };
   } catch (e) {
     if (e instanceof Invalid) return { ok: false, reason: e.message };
     return { ok: false, reason: 'bad payload' };
+  }
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A peer's usage summary (spec-usage-month), rebuilt from known fields, or
+ *  undefined when absent or malformed. */
+export function cleanUsage(v: unknown): UsageSummary | undefined {
+  if (v === undefined) return undefined;
+  try {
+    const u = obj(v, 'bad usage');
+    const nonNeg = (x: unknown) => { const n = num(x, 'bad usage'); return n >= 0 ? n : bad('bad usage'); };
+    let peak: UsageSummary['peak'] = null;
+    if (u.peak !== null) {
+      const p = obj(u.peak, 'bad usage');
+      const day = str(p.day, 'bad usage', 10);
+      if (!DAY_RE.test(day)) bad('bad usage');
+      peak = { day, credits: nonNeg(p.credits) };
+    }
+    return {
+      days: nonNeg(u.days), credits: nonNeg(u.credits), requests: nonNeg(u.requests),
+      unpricedRequests: nonNeg(u.unpricedRequests), partialRequests: nonNeg(u.partialRequests),
+      last7Credits: nonNeg(u.last7Credits), activeDays: nonNeg(u.activeDays), peak,
+    };
+  } catch {
+    return undefined;
   }
 }
 

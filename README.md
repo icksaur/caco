@@ -164,6 +164,8 @@ Open `/portal.html` to aggregate multiple Caco instances in a single view. Each 
 
 The wake fires inside the active window, the session reads the overview, and you get an offer on the pager. Excerpts and peer data are untrusted, and the tool tells the model never to act on them without you.
 
+**Usage over a month.** The overview header has one usage line: the 30-day total across machines, then each instance's credits over the last 30 UTC days with its last-7-day spend, active days, peak day, and any unpriced or partially priced requests. The Usage applet toggles between 7 days by hour and 30 days by UTC day, and remembers the choice. See [docs/spec-usage-month.md](docs/spec-usage-month.md).
+
 **Acting on peer sessions.** `get_session_state` and `caco_session_delegate` accept the `instance:sessionId` keys the overview prints, so a session can read a remote session's state, final offer and last reply, or delegate to it and wait for the answer. A turn that started from another machine cannot reach other machines. See [docs/spec-peer-session-tools.md](docs/spec-peer-session-tools.md).
 
 ### Pager

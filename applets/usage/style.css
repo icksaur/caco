@@ -31,7 +31,7 @@
 }
 
 .usage-refresh {
-  margin-left: auto;
+  margin-left: 0;
   background: transparent;
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
@@ -143,3 +143,7 @@
 .usage-legend-note {
   font-style: italic;
 }
+
+.usage-views { display: inline-flex; gap: 2px; margin-left: auto; }
+.usage-view { font: inherit; font-size: var(--text-sm, 12px); padding: 2px 8px; border: 1px solid var(--color-border); background: transparent; color: var(--color-text); cursor: pointer; border-radius: 4px; opacity: 0.7; }
+.usage-view.active { opacity: 1; border-color: var(--color-accent, #007acc); }

@@ -22,63 +22,89 @@ changing how usage records are written.
 
 No new storage. Caco already writes one record per request to
 `~/.caco/metrics/usage/YYYY-MM-DD.jsonl` (UTC day partitions, read with a cache
-in `src/usage-store.ts`). Daily aggregation reads at most 31 day files.
+in `src/usage-store.ts`).
 
-`aggregateDaily(fromTs, toTs)` in `src/usage-store.ts` returns dense UTC-day
-buckets with the same fields as `HourlyBucket` (`credits` with the same
-null-when-all-unpriced rule, `pricedRequests`, `unpricedRequests`, token sums,
-`sdkNanoAiu`, `perModelCredits`), keyed by `day` (`YYYY-MM-DD`). It shares the
-per-record accumulation with `aggregateHourly` (one helper, two bucket keys).
+**Window.** "30 days" means 30 UTC calendar days ending with today:
+`from` is UTC midnight 29 days before today, `to` is now, and there are exactly
+30 buckets, the last one partial. "Last 7 days" is the last 7 of those buckets.
+This reads exactly 30 day files. (The hourly route keeps its sliding
+`now - days * 24h` window.)
 
-Days are UTC, matching the partitions. For Carl (UTC-8) a "day" ends at 4 PM
-local; the applet labels bars by UTC date and says so in a tooltip.
+`aggregateDaily(days, now)` in `src/usage-store.ts` returns those dense buckets,
+keyed by `day` (`YYYY-MM-DD`), with every `HourlyBucket` aggregate field:
+`credits` (same null-when-all-unpriced rule), `pricedRequests`,
+`unpricedRequests`, token sums, `sdkNanoAiu`, `perModelCredits`,
+`subAgentTurns` and `partialRequests`. One per-record accumulation helper is
+shared with `aggregateHourly`.
+
+Days are UTC, matching the partitions; in Pacific time a day ends at 4 PM
+(5 PM in daylight time). The applet labels bars by UTC date and its tooltip
+says so.
 
 `summarizeUsage(days, now)` returns the compact summary used by the overview:
 
 ```ts
 interface UsageSummary {
   days: number;               // window, 30
-  credits: number;            // sum of priced credits
-  unpricedRequests: number;   // requests that could not be priced
+  credits: number;            // sum of priced credits (raw, unrounded)
   requests: number;           // all requests
-  last7Credits: number;       // the most recent 7 days
-  activeDays: number;         // days with at least one request
-  peak: { day: string; credits: number } | null;
+  unpricedRequests: number;   // requests with no price at all
+  partialRequests: number;    // priced requests where some turns were unpriced (credits under-report)
+  last7Credits: number;       // the last 7 buckets
+  activeDays: number;         // buckets with at least one request
+  peak: { day: string; credits: number } | null; // highest priced day; ties go to the most recent; null when nothing priced
 }
 ```
 
+Sums use raw values; rounding happens only for display. Display uses one rule
+everywhere: whole credits at 100 or more, one decimal from 1 to 100, two
+decimals below 1, and `0` for zero.
+
+**Cost.** `summarizeUsage` is cached in memory for 60 seconds per instance,
+since `/api/overview` is `no-store` and every call would otherwise stat 30
+files. The applet's daily route is not cached.
+
 ### API
 
-`GET /api/usage/daily?days=N` returns `{ from, to, buckets: DailyBucket[] }`.
-`days` defaults to 30 and is clamped to 1-90, like the hourly route.
+`GET /api/usage/daily?days=N` returns `{ from, to, days, buckets: DailyBucket[] }`
+with exactly `days` buckets. `days` defaults to 30 and is clamped to 1-90, like
+the hourly route.
 
 ### Overview
 
 `SessionOverview` (local and each peer's) gains an optional
-`usage?: UsageSummary`, computed by the instance itself over the last 30 days.
-The hub's fan-out validator accepts it as an optional, strictly validated
-field, so an older peer without it still merges; no schema version bump. Peers
-already compute their own overview, so every machine reports its own spend.
+`usage?: UsageSummary`, computed by the instance itself. The hub's fan-out
+validator (which rebuilds objects from known fields) adds a strict optional
+reader for it: a malformed `usage` is dropped without dropping the peer, and
+a peer without it still merges; no schema version bump. Each machine reports
+its own spend.
 
-Rendering in `caco_sessions_overview` (`src/overview-tool.ts`), in the header,
-one line per instance plus a total when there is more than one:
+For `scope=all`, instance metadata lives in `OverviewResult.instances`, built
+separately from merged entries. `computeOverview` copies the local summary and
+each valid peer summary into `instances[i].usage` explicitly.
+
+Rendering in `caco_sessions_overview` (`src/overview-tool.ts`): a dedicated
+header line, not part of the instance-status list:
 
 ```
-usage 30d (UTC days): laptop 1,234 cr (7d 310), 21 active days, peak 120 on 11-14 | devbox1 410 cr (7d 95) | devbox2 0 cr | total 1,644 cr (7d 405)
+usage 30d (UTC days): total 1,644 cr (7d 405) | laptop 1,234 cr (7d 310, 21 active days, peak 120 on 11-14) | devbox1 410 cr (7d 95, 6 active days, peak 80 on 11-20) | devbox2 n/a
 ```
 
-An instance with unpriced requests adds `, N unpriced`. An instance whose
-overview has no `usage` (older build, unreachable) is shown as `n/a`.
-`GET /api/overview` returns the same data on each instance entry
-(`instances[i].usage`), so the merged pager or other tools can use it later.
+The total comes first so it survives truncation; it appears only with more than
+one instance and sums instances that reported usage. At most 10 instances are
+listed, then `and N more`. An instance adds `, N unpriced` or `, N partial` when
+nonzero, and `n/a` when it reported no usage (older build, unreachable). The
+line goes through the existing `fitHeader` budget like the others.
 
 ### Applet
 
 The Usage applet (`applets/usage/`) gets a two-way toggle:
-**7 days (hourly)**, the current view, and **30 days (daily)**, new and fed by
-`/api/usage/daily?days=30`. The 30-day view uses the same bar chart and totals
-line (`N cr over 30d`) with one bar per UTC day. The choice is remembered in
-applet state.
+**7 days (hourly)**, the current view and the default, and **30 days (daily)**,
+fed by `/api/usage/daily?days=30`. The 30-day view uses the same bar chart and
+totals line (`N cr over 30d`) with one bar per UTC day, labelled by date, and a
+tooltip naming the UTC day. The choice is remembered in `localStorage` under
+`caco:usage:view` (`7d` or `30d`; anything else means `7d`) and restored when
+the applet loads. Refresh reloads the current view.
 
 ## Invariants
 
@@ -94,8 +120,8 @@ applet state.
 
 ## Considerations
 
-- **Cost.** 30 day files of a few dozen KB each, already cached by
-  mtime and size. The summary runs on every overview call; cheap enough.
+- **Cost.** 30 day files of a few dozen KB each; contents are cached by mtime
+  and size, and the 60-second summary cache avoids 30 `stat` calls per overview.
 - **Totals across machines.** The total line sums instances, which is right
   because each request is recorded only on the machine that ran it.
 - **Sessions moved between machines.** Records stay where the request ran; a
@@ -106,21 +132,22 @@ applet state.
 
 | Risk | Mitigation |
 |---|---|
-| The header line grows with many instances | One short segment per instance; the existing header budget truncates with "and N more" |
-| UTC days confuse a Pacific-time reader | Labels say "UTC days"; the applet tooltip shows the local time range of each bar |
+| The header line grows with many instances | Dedicated line: total first, at most 10 instances then "and N more", and the existing `fitHeader` clip |
+| UTC days confuse a Pacific-time reader | Labels say "UTC days"; the applet tooltip names the UTC day |
+| Credits under-report on partially priced requests | `partialRequests` is counted and shown, as in the applet |
 | A malformed peer `usage` field breaks the merge | Strict optional validation; an invalid field is dropped, not the peer |
 
 ## Acceptance
 
 | # | Criterion |
 |---|---|
-| U1 | `aggregateDaily` returns dense UTC-day buckets; a day's bucket equals the sum of its 24 hourly buckets; an all-unpriced day has `credits: null` |
-| U2 | `summarizeUsage` computes credits, requests, unpriced, last 7 days, active days and the peak day over a fixture spanning 35 days (only the last 30 count) |
-| U3 | `GET /api/usage/daily` defaults to 30 days and clamps 0 and 500 to 1 and 90 |
-| U4 | The local overview carries `usage`; a summary error omits it without failing the call |
-| U5 | The fan-out validator keeps a valid peer `usage`, drops an invalid one, and accepts a peer without it |
-| U6 | The overview header shows one usage segment per instance, `n/a` for one without data, unpriced counts when present, and a total for more than one instance |
-| U7 | The applet toggles between 7-day hourly and 30-day daily, remembers the choice, and labels the 30-day bars by UTC day |
+| U1 | `aggregateDaily(30, now)` returns exactly 30 buckets from UTC midnight 29 days ago through today; every aggregate field of a full day equals the sum of that day's 24 hourly buckets; an all-unpriced day has `credits: null` |
+| U2 | `summarizeUsage` over a 35-day fixture counts only the last 30 buckets: credits, requests, unpriced, partial, last 7 buckets, active days, and the peak (ties to the most recent day; null when nothing priced) |
+| U3 | `GET /api/usage/daily` defaults to 30 days and clamps 0 and 500 to 1 and 90; bucket count equals `days` |
+| U4 | The local overview carries `usage`; a summary error omits it without failing the call; the summary is computed at most once per 60 seconds |
+| U5 | The fan-out validator keeps a valid peer `usage`, drops a malformed one while keeping the peer, and accepts a peer without it; `scope=all` puts the local and peer summaries on `instances[i].usage` |
+| U6 | The overview header usage line puts the total first, shows one segment per instance with unpriced and partial counts when nonzero, `n/a` for one without data, at most 10 instances then `and N more`, and stays within the header budget with 30 peers |
+| U7 | The applet toggles between 7-day hourly and 30-day daily, fetches the matching endpoint, updates the caption and tooltips, and restores the choice from `localStorage` on reload (invalid values fall back to 7 days) |
 | U8 | README and API.md document the daily route, the overview field and the applet toggle |
 
 ## Plan
@@ -138,3 +165,10 @@ Carl (2026-11-30): a one-line, per-instance usage window in the session
 overview, sliding over one month, with the applet showing a month too, and
 daily aggregation rather than hourly. Reusing the existing day-partitioned
 records keeps this a read-side change: nothing about recording usage moves.
+
+Spec review (gpt-5.6-sol-fast, 2026-11-30) changes folded in: a fixed 30
+calendar-bucket window; defined summary edge cases and display rounding;
+`partialRequests` in the summary; a 60-second summary cache; a dedicated,
+bounded usage header line with the total first; every hourly field in daily
+buckets; explicit `instances[i].usage` propagation; `localStorage` for the
+applet choice; DST-correct wording.

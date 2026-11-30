@@ -338,6 +338,7 @@ Returns: `{ ok: true }`
 - `GET /api/models/raw` - Raw SDK model objects (unfiltered, session-independent)
 - `GET /api/usage` - Get usage statistics (quota)
 - `GET /api/usage/hourly` - Hourly-bucketed token/cost usage over a day window
+- `GET /api/usage/daily` - Daily (UTC day) usage buckets, default 30 days
 - `GET /api/usage/records` - Raw usage records over a time window
 
 **GET /api/preferences**
@@ -397,6 +398,13 @@ Query params:
 - `days=N` - Window length ending at now. Absent/invalid ⇒ 7; clamped to `[1, 90]`.
 
 Returns `{ from, to, buckets }` where `buckets` is an array of `HourlyBucket` aggregated from the durable usage store over `[from, to]` (both ISO).
+
+**GET /api/usage/daily** - Daily usage by UTC day (spec-usage-month)
+
+Query params:
+- `days=N` - Number of UTC calendar days ending with today (today is partial). Absent/invalid ⇒ 30; clamped to `[1, 90]`.
+
+Returns `{ from, to, days, buckets }` with exactly `days` buckets. Each bucket has `day` (`YYYY-MM-DD`) and the same aggregate fields as `HourlyBucket`: `credits` (null when the day had requests but none priced), `pricedRequests`, `unpricedRequests`, token sums, and when present `sdkNanoAiu`, `perModelCredits`, `subAgentTurns`, `partialRequests`.
 
 **GET /api/usage/records** - Raw usage records
 
@@ -1135,6 +1143,11 @@ Any other `show` value (including the removed `attention`) is 400.
   reports how many.
 - `wakeLoopEnabled: false` means `caco_wake` is hard-disabled on this instance:
   armed wakes will not fire and are not counted as a wait.
+- `usage` (top level, and on each `instances[i]` for `scope=all`) is the
+  instance's own usage over the last 30 UTC days: `{ days, credits, requests,
+  unpricedRequests, partialRequests, last7Credits, activeDays, peak }`, where
+  `peak` is `{ day, credits }` or null. Computed at most once a minute; absent
+  when it could not be computed or from an older peer (spec-usage-month).
 - `wake.nextIsFinal: true` means the next fire will be the final one under the
   wake expiry rule (only while the loop is enabled and the wake is not paused).
 - The r5 judgment fields (`flags`, `tier`, `primaryFlag`, `ask`,
@@ -1148,6 +1161,7 @@ Any other `show` value (including the removed `attention`) is 400.
   "generatedAt": "2026-11-19T18:00:00.000Z",
   "wakeLoopEnabled": true,
   "counts": { "total": 38, "shown": 38, "omitted": 0, "archivedExcluded": 10 },
+  "usage": { "days": 30, "credits": 1234.5, "requests": 410, "unpricedRequests": 0, "partialRequests": 2, "last7Credits": 310.2, "activeDays": 21, "peak": { "day": "2026-11-14", "credits": 120.4 } },
   "entries": [{
     "key": "uuid:sessionId", "sessionId": "...", "title": "PR track", "titleSource": "name",
     "kind": "interactive", "cwd": "C:/work", "activity": "idle",

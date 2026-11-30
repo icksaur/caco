@@ -5,7 +5,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderOverviewPage, createOverviewHandler, toolMaxBytes, clipBytes, oneLine, offPagerReason, TOOL_CACHE_TTL_MS, TOOL_CACHE_MAX_ENTRIES,
+  usageSegment, fmtCredits,
 } from '../../src/overview-tool.js';
+import type { UsageSummary } from '../../src/usage-store.js';
 import { buildSessionOverview, mergeSessionOverviews, type OverviewSessionInput, type SessionOverview } from '../../src/session-overview.js';
 import type { OverviewResult } from '../../src/overview-service.js';
 
@@ -377,5 +379,43 @@ describe('off-pager reason', () => {
     expect(entryOf('agent', ov).offer!.onPager).toBe(true);
     const text = render(local(ov)).text;
     expect(text).toContain('not on the pager (herd child)');
+  });
+});
+
+describe('usage line (spec-usage-month U6)', () => {
+  const u = (credits: number, over: Partial<UsageSummary> = {}): UsageSummary => ({
+    days: 30, credits, requests: 10, unpricedRequests: 0, partialRequests: 0, last7Credits: credits / 4, activeDays: 6, peak: { day: '2026-11-14', credits: credits / 3 }, ...over,
+  });
+  const inst = (name: string, usage?: UsageSummary, self = false) =>
+    ({ instance: { id: name, name, ...(self && { self: true as const }) }, status: 'ok' as const, fetchedAt: ago(0), ...(usage && { usage }) });
+
+  it('formats credits with one rule', () => {
+    expect([fmtCredits(0), fmtCredits(0.123), fmtCredits(4.56), fmtCredits(1234.6)]).toEqual(['0', '0.12', '4.6', '1,235']);
+  });
+
+  it('shows the local instance alone, and nothing without usage', () => {
+    const ov = local(overview([sess('a')]));
+    expect(usageSegment(ov)).toBeNull();
+    expect(usageSegment({ ...ov, usage: u(120) })).toBe('usage 30d (UTC days): laptop 120 cr (7d 30.0, 6 active days, peak 40.0 on 11-14)');
+  });
+
+  it('puts the total first, then each instance, with n/a, unpriced and partial counts', () => {
+    const ov: OverviewResult = { ...local(overview([sess('a')])), scope: 'all', instances: [
+      inst('laptop', u(1234, { unpricedRequests: 2 }), true), inst('devbox1', u(410, { partialRequests: 1, peak: null })), inst('devbox2'),
+    ] };
+    expect(usageSegment(ov)).toBe('usage 30d (UTC days): total 1,644 cr (7d 411); laptop 1,234 cr (7d 309, 6 active days, peak 411 on 11-14, 2 unpriced); devbox1 410 cr (7d 103, 6 active days, 1 partial); devbox2 n/a');
+  });
+
+  it('lists at most 10 instances and keeps the header in budget with 30 peers', () => {
+    const many = Array.from({ length: 30 }, (_, i) => inst(`box${i}`, u(i + 1), i === 0));
+    const ov: OverviewResult = { ...local(overview([sess('a')])), scope: 'all', instances: many };
+    const seg = usageSegment(ov)!;
+    expect(seg.startsWith('usage 30d (UTC days): total 465 cr')).toBe(true);
+    expect(seg).toContain('and 20 more');
+    expect(seg).not.toContain('box10 ');
+    const page = render(ov, { maxBytes: 8 * 1024 });
+    const head = page.text.split('\n')[0];
+    expect(bytes(head)).toBeLessThanOrEqual(2 * 1024);
+    expect(head).toContain('usage 30d (UTC days): total 465 cr');
   });
 });

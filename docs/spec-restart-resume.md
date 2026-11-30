@@ -44,14 +44,17 @@ makes (`src/wake-runtime.ts`), with `source: 'scheduler'` and
 ### Tool
 
 `restart_server` (`src/applet-tools.ts`) gains `resume?: boolean`, default
-`true`. The handler already has `sessionRef`; when `resume` is true it calls
+`false`. Most callers restart only to apply an update and have nothing left to
+do; an automatic extra turn would spend tokens for nothing. Agents developing
+Caco itself pass `resume: true`. The handler already has `sessionRef`; when `resume` is true it calls
 `requestRestart({ resumeSessionId: sessionRef.id })`.
 
 The result text changes. With resume: "Server restart scheduled. End your turn
 now; when the server is back this session will receive a message and can
 continue." Without resume it keeps today's "This MUST be your final action."
-The tool description says the same, so agents stop treating restart as the end
-of the task. The unused `delay` parameter is left alone.
+The tool description gets one short line: "Set resume: true to be prompted
+again after the restart, when you have more work to do (for example, testing a
+change to Caco itself)." The unused `delay` parameter is left alone.
 
 ### Restart manager
 
@@ -193,7 +196,7 @@ Constants in `src/config.ts`: `RESUME_MAX_AGE_MS = 10 min`,
 - **The caller session is the one open in Carl's browser.** The browser
   reconnects after the restart and shows the resume turn streaming, like any
   scheduler message.
-- **`resume: false`.** Today's behaviour exactly.
+- **`resume` omitted or false.** Today's behaviour exactly, and no extra turn.
 - **A second restart request before the first fires.** Same set; requesting
   twice from one session yields one entry.
 
@@ -221,8 +224,8 @@ Constants in `src/config.ts`: `RESUME_MAX_AGE_MS = 10 min`,
   and cap; 20-entry limit.
 - Restart manager tests: a resume id is written before the exit/spawn handler
   runs; a write failure still restarts; duplicate ids collapse.
-- Tool test: `resume` defaults to true and records `sessionRef.id`;
-  `resume: false` records nothing; cap message appears at chain 5.
+- Tool test: `resume` defaults to false and records nothing;
+  `resume: true` records `sessionRef.id`; cap message appears at chain 5.
 - Delivery test with injected fetch, clock, and meta: one POST per entry with
   `source: 'scheduler'` and `scheduleSlug: 'restart'`; archived and missing
   sessions skipped; one failure does not stop the next; a stalled first POST
@@ -255,5 +258,6 @@ The marker file is the only state that survives both restart paths, and a
 read-then-delete file is the simplest way to get at-most-once delivery across a
 process boundary. Reusing the scheduler message source rather than adding a new
 one keeps transcript rendering, offer handling, and observation unchanged.
-Defaulting `resume` to true matches the only reason an agent calls the tool:
-to keep working on what it just changed.
+`resume` defaults to false because most restarts only apply an update (for
+example a fan-out of a pull to peers) and an automatic extra turn would cost
+tokens for nothing. Developing Caco from inside it is the case that opts in.

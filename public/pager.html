@@ -11,7 +11,14 @@ html, body { min-height: 100%; background: #1a1a1a; color: #d4d4d4; font-family:
 
 .wrap { max-width: 820px; margin: 0 auto; padding: 16px 14px 64px; }
 
-header { display: flex; justify-content: center; padding: 4px 0 14px; }
+header { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px; padding: 4px 0 14px; }
+/* The session list's find box (spec-session-pin parity): client-side fuzzy match on names. */
+.find { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #d4d4d4; border: 1px solid #333; border-radius: 6px; padding: 8px 10px; font-size: 15px; font-family: inherit; }
+.find::placeholder { color: #666; }
+.find:focus { outline: none; border-color: #007acc; }
+/* Pin glyph: a single-emoji folder, shown top-right like the session list. Not interactive. */
+.card-pin { margin-left: auto; font-size: 15px; line-height: 1; pointer-events: none; user-select: none; }
+.when + .card-pin { margin-left: 0; }
 
 .spinner { width: 13px; height: 13px; border: 2px solid #444; border-top-color: #007acc; border-radius: 50%; flex-shrink: 0; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -96,12 +103,14 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
 <div class="wrap">
   <header>
     <span class="conn" id="conn">connecting</span>
+    <input type="search" class="find" id="find" placeholder="find session" spellcheck="false" aria-label="Find session">
   </header>
   <div class="running" id="running"></div>
   <div id="board"></div>
   <div class="wakes" id="wakes"></div>
 </div>
 
+<script src="pager-filter.js"></script>
 <script>
 (function () {
   'use strict';
@@ -113,6 +122,27 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
   var bridge = null;
   var boardEl = document.getElementById('board');
   var runningEl = document.getElementById('running');
+  var findEl = document.getElementById('find');
+  var lastView = null;
+
+  // Shared with the session list (public/ts/pager-filter.ts). A plain substring
+  // match stands in if that script failed to load, so the box never does nothing.
+  function matches(entry) {
+    var q = findEl.value;
+    var title = entry.name || entry.sessionId.slice(0, 8);
+    var f = window.cacoPagerFilter;
+    if (f) return f.matchesQuery(title, q);
+    q = q.trim().toLowerCase();
+    return q === '' || title.toLowerCase().indexOf(q) >= 0;
+  }
+
+  function filtering() { return findEl.value.trim() !== ''; }
+
+  function pin(glyph) {
+    var span = el('span', 'card-pin', glyph);
+    span.setAttribute('aria-hidden', 'true');
+    return span;
+  }
   var wakesEl = document.getElementById('wakes');
   var connEl = document.getElementById('conn');
 
@@ -271,6 +301,7 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
     if (badge) head.appendChild(badge);
     if (w.waiting) head.appendChild(el('span', 'tag', 'waiting on you'));
     else if (w.busy) head.appendChild(el('span', 'tag', 'running'));
+    if (w.glyph) head.appendChild(pin(w.glyph));
     card.appendChild(head);
 
     card.appendChild(el('div', 'wake-line', w.pausedReason
@@ -290,7 +321,7 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
 
   // Read-only and input-free, so like the running rows it always re-renders.
   function renderWakes(view) {
-    var wakes = view.wakes || [];
+    var wakes = (view.wakes || []).filter(matches);
     wakesEl.textContent = '';
     if (wakes.length === 0) return;
     wakesEl.appendChild(el('div', 'section-title', 'Scheduled wakes (' + wakes.length + ')'));
@@ -322,6 +353,7 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
     var badge = wakeBadge(entry.wake);
     if (badge) head.appendChild(badge);
     head.appendChild(el('span', 'when', relTime(entry.idleAt)));
+    if (entry.glyph) head.appendChild(pin(entry.glyph));
     card.appendChild(head);
 
     if (entry.cwd) card.appendChild(el('div', 'cwd', entry.cwd));
@@ -489,7 +521,7 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
     // single line were unreadable on a phone. Server-ordered, so rows do not
     // reshuffle between polls. Always runs, even while the board is held, so the
     // page never looks frozen.
-    var running = view.busy || [];
+    var running = (view.busy || []).filter(matches);
     runningEl.textContent = '';
     running.forEach(function (b) {
       var row = el('div', 'run-row');
@@ -552,10 +584,13 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
       if (keepId && acted[keepId]) { keep = null; keepId = null; }
     }
 
+    // The find box narrows the board, but never drops the card holding the caret.
+    waiting = waiting.filter(function (w) { return keyOf(w) === keepId || matches(w); });
+
     if (!keep) {
       boardEl.textContent = '';
       if (waiting.length === 0) {
-        boardEl.appendChild(el('div', 'empty', (view.busy || []).length > 0
+        boardEl.appendChild(el('div', 'empty', filtering() ? 'No waiting session matches.' : (view.busy || []).length > 0
           ? 'Nothing waiting on you — work in progress.'
           : 'Nothing waiting on you.'));
         return;
@@ -652,6 +687,7 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
   }
 
   function render(view) {
+    lastView = view;
     renderRunning(view);
     renderWakes(view);
     if (boardIsHeld()) {
@@ -742,6 +778,11 @@ header { display: flex; justify-content: center; padding: 4px 0 14px; }
       render(view);
     });
   }
+
+  findEl.addEventListener('input', function () { if (lastView) render(lastView); });
+  findEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && findEl.value) { findEl.value = ''; if (lastView) render(lastView); }
+  });
 
   if (portalMode) connectBridge(0);
   else poll(true);

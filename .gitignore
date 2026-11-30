@@ -24,6 +24,8 @@ public/bundle.js
 public/bundle.js.map
 public/portal-pager.js
 public/portal-pager.js.map
+public/pager-filter.js
+public/pager-filter.js.map
 
 # Misc
 *.swp

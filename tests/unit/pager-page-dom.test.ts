@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { matchesQuery } from '../../public/ts/pager-filter.js';
 
 /**
  * Drives public/pager.html in a real DOM (spec-pager-freeform).
@@ -614,5 +615,85 @@ describe('scheduled wakes list', () => {
     const card = document.querySelector('.wake-card')!;
     expect(card.querySelector('.wake')!.className).toBe('wake archived');
     expect(card.querySelector('.wake-line')!.textContent).toMatch(/^In auto-archive\. Would wake in 1h .* if moved out\.$/);
+  });
+});
+
+describe('find box (session-list parity)', () => {
+  const names = (sel: string): string[] => [...document.querySelectorAll(sel)].map(n => n.textContent ?? '');
+  const find = async (q: string): Promise<void> => {
+    const f = document.getElementById('find') as HTMLInputElement;
+    f.value = q;
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+  };
+  const soon = new Date(Date.now() + 3600000).toISOString();
+  const board = () => ({
+    ...view(
+      [entry({ sessionId: 's-1', name: 'fix routing bug' }), entry({ sessionId: 's-2', name: 'triage email' })],
+      [{ sessionId: 'b-1', name: 'routing build' }, { sessionId: 'b-2', name: 'other work' }],
+    ),
+    wakes: [{ sessionId: 'k-1', name: 'pr review track', everyHours: 2, nextWakeAt: soon }],
+  });
+
+  it('the shared matcher is loaded by the page', () => {
+    expect((window as unknown as { cacoPagerFilter?: unknown }).cacoPagerFilter).toBeDefined();
+  });
+
+  it('fuzzy-filters cards, running rows and wakes without a round trip', async () => {
+    await deliver(board());
+    await find('rtg');
+    expect(names('.card .name')).toEqual(['fix routing bug']);
+    expect(names('.run-name')).toEqual(['routing build']);
+    expect(names('.wake-card .name')).toEqual([]);
+    expect(parked).toHaveLength(1);
+
+    await find('');
+    expect(names('.card .name')).toEqual(['fix routing bug', 'triage email']);
+    expect(names('.wake-card .name')).toEqual(['pr review track']);
+  });
+
+  it('says nothing matches rather than nothing waiting', async () => {
+    await deliver(board());
+    await find('zzz');
+    expect(document.querySelector('.empty')?.textContent).toBe('No waiting session matches.');
+  });
+
+  it('keeps the card holding the caret even when the query excludes it', async () => {
+    await deliver(board());
+    well(0)!.focus();
+    await type('draft', 0);
+    (document.getElementById('find') as HTMLInputElement).value = 'triage';
+    await deliver(board());
+    // Typing keeps the board held, so the kept card is still there with its text.
+    expect(well(0)!.value).toBe('draft');
+  });
+
+  it('applies the filter to later polls too', async () => {
+    await deliver(board());
+    await find('triage');
+    await deliver(board());
+    expect(names('.card .name')).toEqual(['triage email']);
+  });
+});
+
+describe('pin glyph', () => {
+  it('renders the glyph on waiting and wake cards only', async () => {
+    const soon = new Date(Date.now() + 3600000).toISOString();
+    await deliver({
+      ...view([entry({ glyph: '🔥' }), entry({ sessionId: 's-2', name: 'plain' })], [{ sessionId: 'b-1', name: 'busy', glyph: '🔥' }]),
+      wakes: [{ sessionId: 'k-1', name: 'w', everyHours: 2, nextWakeAt: soon, glyph: '⭐' }],
+    });
+    expect(cards()[0].querySelector('.card-head .card-pin')?.textContent).toBe('🔥');
+    expect(cards()[1].querySelector('.card-pin')).toBeNull();
+    expect(document.querySelector('.wake-card .card-pin')?.textContent).toBe('⭐');
+    expect(document.querySelector('.run-row .card-pin')).toBeNull();
+  });
+});
+
+describe('pager-filter matchesQuery', () => {
+  it('matches the session list rule', () => {
+    expect(matchesQuery('Fix Routing Bug', 'frb')).toBe(true);
+    expect(matchesQuery('Fix Routing Bug', 'bfr')).toBe(false);
+    expect(matchesQuery('anything', '   ')).toBe(true);
   });
 });

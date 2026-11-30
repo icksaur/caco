@@ -283,3 +283,24 @@ describe('wake badge', () => {
     expect(view.busy).toEqual([{ sessionId: 'c', name: 'a session', wake: { everyHours: 1, nextWakeAt: NEXT, pausedReason: 'failures' } }]);
   });
 });
+
+describe('pin glyph (pager parity)', () => {
+  const wake = { everyHours: 2, nextWakeAt: new Date(NOW + 3600000).toISOString(), armedAt: ago(1000) } as unknown as PagerSessionInput['wake'];
+
+  it('carries a single-emoji folder as the glyph on waiting and wake entries', () => {
+    const v = buildPagerView([input({ folder: '🔥', wake })], 0, 1, NOW);
+    expect(v.waiting[0].glyph).toBe('🔥');
+    expect(v.wakes[0].glyph).toBe('🔥');
+  });
+
+  it('omits the glyph for a named folder, no folder, and busy rows', () => {
+    const v = buildPagerView([
+      input({ sessionId: 'a', folder: 'Work', wake }),
+      input({ sessionId: 'b' }),
+      input({ sessionId: 'c', folder: '🔥', isBusy: true }),
+    ], 1, 1, NOW);
+    for (const w of v.waiting) expect(w).not.toHaveProperty('glyph');
+    expect(v.wakes[0]).not.toHaveProperty('glyph');
+    for (const b of v.busy) expect(b).not.toHaveProperty('glyph');
+  });
+});

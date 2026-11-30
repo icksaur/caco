@@ -138,6 +138,20 @@ already renders in root. It must not unpin.
 - Dragging a pinned card onto a named folder zone still moves it there, which
   unpins it. That is a real move.
 
+### Pager: read-only glyph and find box
+
+The pager (`public/pager.html`, also the merged portal pager) shows the glyph
+at the top-right of waiting cards and wake cards, never on running rows. It is
+not interactive there. The server sends `glyph` on those entries only when the
+folder is a glyph folder (`src/pager-view.ts`), and the portal re-validates it
+with `isGlyphFolder` (`public/ts/portal-pager.ts`). Older instances send no
+glyph and render as before.
+
+The pager also has the session list's `find session` box: a client-side fuzzy
+match on names (`public/ts/pager-filter.ts`, the same `fuzzyScore` rule),
+filtering cards, running rows and wakes. The card holding the caret is never
+filtered out.
+
 ### Command: `/caco.session-pin`
 
 New builtin in `public/ts/command-registry.ts`, listed next to

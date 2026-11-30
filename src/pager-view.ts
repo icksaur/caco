@@ -14,6 +14,7 @@
  */
 
 import type { SessionKind, WakeState } from './session-meta-store.js';
+import { isGlyphFolder } from './folder.js';
 
 /** Max waiting cards in one snapshot; beyond this `waitingTruncated` is set. */
 export const PAGER_MAX_WAITING = 50;
@@ -48,6 +49,8 @@ export interface PagerSessionInput {
   wake?: WakeState;
   /** Staged in auto-archive: any wake is suspended, shown as "would wake". */
   archived?: boolean;
+  /** The session's folder; a single-emoji folder is a pin (spec-session-pin). */
+  folder?: string;
 }
 
 /** Just enough of a wake for the pager's badge: cadence, paused, failing, archived. */
@@ -82,6 +85,8 @@ export interface PagerWaitingEntry {
   idleAt: string | null;
   options: string[];
   wake?: PagerWakeBadge;
+  /** The pin glyph, when the session's folder is a single emoji. */
+  glyph?: string;
 }
 
 /** One session with a self-wake, for the read-only "Scheduled wakes" list. */
@@ -99,6 +104,8 @@ export interface PagerWakeEntry {
   /** The session is holding an offer on the board right now. */
   waiting?: true;
   busy?: true;
+  /** The pin glyph, when the session's folder is a single emoji. */
+  glyph?: string;
 }
 
 export interface PagerView {
@@ -202,6 +209,11 @@ function compareWaiting(a: PagerSessionInput, b: PagerSessionInput): number {
   return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
 }
 
+/** Attach the pin glyph only when the folder is one, so other entries keep their shape. */
+function withGlyph<T extends object>(entry: T, input: PagerSessionInput): T & { glyph?: string } {
+  return isGlyphFolder(input.folder) ? { ...entry, glyph: input.folder!.trim() } : entry;
+}
+
 /** Attach a wake badge only when there is one, so wake-less entries keep their old shape. */
 function withWake<T extends object>(entry: T, input: PagerSessionInput): T & { wake?: PagerWakeBadge } {
   const badge = pagerWakeBadge(input.wake, !!input.archived);
@@ -232,14 +244,14 @@ export function buildPagerView(
     version,
     busyCount,
     busy,
-    waiting: triaged.slice(0, PAGER_MAX_WAITING).map(i => withWake({
+    waiting: triaged.slice(0, PAGER_MAX_WAITING).map(i => withGlyph(withWake({
       sessionId: i.sessionId,
       name: titleOf(i),
       cwd: i.cwd,
       kind: i.kind,
       idleAt: i.responseOptionsAt ?? i.lastIdleAt ?? null,
       options: i.responseOptions ?? [],
-    }, i)),
+    }, i), i)),
     waitingTruncated: triaged.length > PAGER_MAX_WAITING,
     wakes: inputs
       .filter((i): i is PagerSessionInput & { wake: WakeState } => !!i.wake)
@@ -258,6 +270,7 @@ function wakeEntry(i: PagerSessionInput & { wake: WakeState }, name: string, wai
   if (i.archived) e.archived = true;
   if (waiting) e.waiting = true;
   if (i.isBusy) e.busy = true;
+  if (isGlyphFolder(i.folder)) e.glyph = i.folder!.trim();
   return e;
 }
 

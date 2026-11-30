@@ -2007,6 +2007,7 @@ export class SessionManager {
         lastIdleAt: meta?.lastIdleAt,
         wake: meta?.wake,
         archived: meta?.folder === AUTO_ARCHIVE_FOLDER,
+        ...(meta?.folder && { folder: meta.folder }),
       });
     }
     return result;

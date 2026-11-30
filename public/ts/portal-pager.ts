@@ -7,6 +7,7 @@
  * the board through `window.cacoPortalPager`.
  */
 import { BRIDGE, isValidSessionId, originOf, type ActionResult } from './pager-bridge.js';
+import { isGlyphFolder } from './glyph-folder.js';
 
 export const WATCH_EVERY_MS = 15_000;
 export const STALE_MS = 30_000;
@@ -22,10 +23,11 @@ const frameOriginOf = (p: PortalPeer): string | null => p.frameOrigin ?? originO
 
 export interface WakeBadge { everyHours: number; nextWakeAt?: string; pausedReason?: string; failed?: true; archived?: true }
 export interface BusyEntry { sessionId: string; name: string; wake?: WakeBadge }
-export interface WaitingEntry { sessionId: string; name: string; cwd: string; idleAt: string; options: string[]; wake?: WakeBadge }
+export interface WaitingEntry { sessionId: string; name: string; cwd: string; idleAt: string; options: string[]; wake?: WakeBadge; glyph?: string }
 export interface WakeEntry {
   sessionId: string; name: string; everyHours: number; nextWakeAt: string;
   note?: string; lastWakeAt?: string; lastResult?: string; pausedReason?: string; archived?: true; waiting?: true; busy?: true;
+  glyph?: string;
 }
 export interface PagerView { busy: BusyEntry[]; waiting: WaitingEntry[]; waitingTruncated: boolean; wakes: WakeEntry[] }
 
@@ -75,6 +77,7 @@ export function parseWakeEntry(raw: unknown): WakeEntry | null {
   if (o.archived === true) e.archived = true;
   if (o.waiting === true) e.waiting = true;
   if (o.busy === true) e.busy = true;
+  if (isGlyphFolder(o.glyph as string)) e.glyph = (o.glyph as string).trim();
   return e;
 }
 
@@ -97,7 +100,8 @@ export function parsePagerView(raw: unknown): PagerView | null {
     const options = (o.options as unknown[]).filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 20_000));
     if (options.length === 0) continue;
     const wake = parseWakeBadge(o.wake);
-    waiting.push({ sessionId: o.sessionId, name: str(o.name, 300), cwd: str(o.cwd, 1000), idleAt: str(o.idleAt, 64), options, ...(wake ? { wake } : {}) });
+    const glyph = isGlyphFolder(o.glyph as string) ? (o.glyph as string).trim() : undefined;
+    waiting.push({ sessionId: o.sessionId, name: str(o.name, 300), cwd: str(o.cwd, 1000), idleAt: str(o.idleAt, 64), options, ...(wake ? { wake } : {}), ...(glyph ? { glyph } : {}) });
   }
   const wakes: WakeEntry[] = [];
   if (Array.isArray(r.wakes)) {

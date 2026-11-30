@@ -96,7 +96,7 @@ Copilot SDK → Copilot CLI → AI Models
 
 ## Making Changes
 
-1. Edit server-side TypeScript in \`src/\` — use \`restart_server\` tool to apply
+1. Edit server-side TypeScript in \`src/\` — use \`restart_server\` tool to apply (pass \`resume: true\` to be prompted again once the server is back)
 2. Edit frontend TypeScript in \`public/ts/\` — run \`npm run build:client\`, then refresh the browser
 3. Edit \`public/style.css\` — refresh the browser to apply. **Editing \`public/index.html\` requires \`restart_server\`** (it is read and hostname-injected once at startup, so a refresh alone serves the cached copy)
 4. Always run \`npm run test\` before committing

@@ -61,7 +61,8 @@ import { getInstanceIdentity } from './src/instance-identity.js';
 import { registerUsageSink } from './src/usage-metrics.js';
 import { appendUsageRecord } from './src/usage-store.js';
 import { loadServerExtensions } from './src/extension-runtime.js';
-import { onAllIdle } from './src/restart-manager.js';
+import { onAllIdle, setResumeWriter } from './src/restart-manager.js';
+import { deliverRestartResume, writeResumeMarker } from './src/restart-resume.js';
 import { PORT, HOST, WORKFLOW_ENABLED, setBoundPort, serverUrlFor } from './src/config.js';
 import { listenWithFallback, formatStartupFailure, StartupPortError, EXIT_STARTUP_FAILED } from './src/server-listen.js';
 import {
@@ -281,6 +282,7 @@ async function start(): Promise<void> {
   // retry loop downstream. Closing the WebSocketServer first fires its 'close'
   // handlers, which release the heartbeat interval and the extension fs
   // watchers — closing the HTTP server alone does not emit that event.
+  setResumeWriter(ids => { writeResumeMarker(ids); });
   onAllIdle(() => {
     try {
       wss.close();
@@ -433,6 +435,10 @@ async function start(): Promise<void> {
       + `Unhandled: [${drift.unexpected.join(', ')}]`,
     );
   }
+  // Restart resume (spec-restart-resume): first of the post-listen producers, so a
+  // resume target is claimed before a herd re-wake or a self-wake can occupy it.
+  // Bounded and never throws.
+  await deliverRestartResume();
   // Post-listen herd boot scan: rebuild the membership index, self-heal
   // orphaned children, and re-wake any parent with a non-active child. Must
   // run after listen() because the wake POSTs the message route.

@@ -126,6 +126,9 @@ export interface SessionMeta {
   /** Session self-wake (spec-session-wake). Owned by wake-manager; written only
    *  through it so the in-memory index stays in step. */
   wake?: WakeState;
+  /** Consecutive restart resumes without a human message (spec-restart-resume).
+   *  Set when a resume marker is written; cleared by any human message. */
+  restartResumeChain?: number;
 }
 
 export interface WakeState {

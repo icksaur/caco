@@ -260,6 +260,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
       // A steer is human activity: the wake loop's quiet window and expiry key on
       // lastUsedAt (spec-session-wake).
       meta.lastUsedAt = new Date().toISOString();
+      meta.restartResumeChain = undefined;
     }, { createIfMissing: false });
     try {
       await sessionManager.sendStream(sessionId, prompt!, { mode: 'immediate' });
@@ -406,7 +407,11 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
   
   try {
     if (!source) {
-      updateSessionMeta(sessionId, meta => { meta.lastUsedAt = new Date().toISOString(); }, { createIfMissing: false });
+      updateSessionMeta(sessionId, meta => {
+        meta.lastUsedAt = new Date().toISOString();
+        // A human message restores the restart-resume allowance (spec-restart-resume).
+        meta.restartResumeChain = undefined;
+      }, { createIfMissing: false });
     }
     
     await dispatchMessage(

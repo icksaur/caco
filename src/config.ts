@@ -63,6 +63,14 @@ export const WAKE_RETRY_BASE_MS = 10 * 60 * 1000;
 export const WAKE_HUMAN_QUIET_MS = 30 * 60 * 1000;
 export const WAKE_EXPIRE_MS = Number(process.env.CACO_WAKE_EXPIRE_MS) || 7 * 24 * 60 * 60 * 1000;
 export const WAKE_TURN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+// Restart resume (spec-restart-resume).
+export const RESUME_MAX_AGE_MS = 10 * 60 * 1000;
+export const RESUME_MAX_CHAIN = 5;
+export const RESUME_POST_TIMEOUT_MS = 20_000;
+export const RESUME_DELIVERY_DEADLINE_MS = 60_000;
+export const RESUME_PROMPT = 'Caco server restarted. If you are seeing this, the restart was successful and you can continue work. '
+  + 'This turn is not human-initiated, so guarded communication tools are unavailable until the user sends a message.';
 export const WAKE_WINDOW_DEFAULT = 'Mon-Fri 07:00-19:00';
 export const WAKE_WINDOW = process.env.CACO_WAKE_WINDOW || WAKE_WINDOW_DEFAULT;
 

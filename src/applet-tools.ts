@@ -10,6 +10,8 @@ import { getAppletUserState, getAppletNavigation, getActiveAppletSlug } from './
 import type { StatePushHandler } from './event-bus.js';
 import { listApplets, type AppletMeta } from './applet-store.js';
 import { requestRestart, getActiveDispatches } from './restart-manager.js';
+import { nextChain } from './restart-resume.js';
+import { RESUME_MAX_CHAIN } from './config.js';
 import type { SessionIdRef } from './types.js';
 
 /**
@@ -396,7 +398,7 @@ export function createAppletTools(_programCwd: string, sessionRef: SessionIdRef 
   });
 
   const restartServer = defineTool('restart_server', {
-    description: 'Schedule a graceful server restart to apply backend code changes (waits for active sessions to finish). Use as the final action after modifying src/*.ts files.',
+    description: 'Schedule a graceful server restart to apply backend code changes (waits for active sessions to finish). Use as the final action after modifying src/*.ts files. Set resume: true to be prompted again after the restart, when you have more work to do (for example, testing a change to Caco itself).',
 
     parameters: z.object({
       delay: z.number()
@@ -404,21 +406,36 @@ export function createAppletTools(_programCwd: string, sessionRef: SessionIdRef 
         .max(30)
         .default(3)
         .optional()
-        .describe('Seconds to wait before restarting (1-30, default: 3)')
+        .describe('Seconds to wait before restarting (1-30, default: 3)'),
+      resume: z.boolean()
+        .optional()
+        .describe('Send this session one message after the server is back, so it can continue (default false)')
     }),
 
-    handler: async () => {
-      requestRestart();
+    handler: async ({ resume }) => {
+      const sid = sessionRef?.id;
+      let resumeNote = '';
+      let resumeId: string | undefined;
+      if (resume && sid && sid !== 'PENDING') {
+        if (nextChain(sid).blocked) {
+          resumeNote = ` Auto-resume skipped: this session has restarted ${RESUME_MAX_CHAIN} times in a row without a human message.`;
+        } else {
+          resumeId = sid;
+          resumeNote = ' End your turn now; when the server is back this session will receive a message and can continue.';
+        }
+      }
+      requestRestart(resumeId ? { resumeSessionId: resumeId } : {});
       const active = getActiveDispatches();
 
       return {
-        textResultForLlm: active > 0 
+        textResultForLlm: (active > 0 
           ? `Server restart scheduled. Waiting for ${active} active session(s) to complete. Server will restart when your session and all others are idle.`
-          : 'Server restart initiated. This MUST be your final action.',
+          : 'Server restart initiated. This MUST be your final action.') + resumeNote,
         resultType: 'success' as const,
         toolTelemetry: {
           restartScheduled: true,
           activeDispatches: active,
+          resume: !!resumeId,
           pid: process.pid
         }
       };

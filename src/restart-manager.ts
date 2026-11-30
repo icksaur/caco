@@ -45,6 +45,17 @@ let spawnHandler: (() => void) | null = null;
 // until wired (treated as "none pending").
 let anyPendingAutoContinue: (() => boolean) | null = null;
 
+// Sessions that asked to be resumed after this restart (spec-restart-resume), and
+// the writer that records them in the marker. Injected so this module stays free
+// of storage imports; null until wired.
+const resumeIds = new Set<string>();
+let resumeWriter: ((ids: string[]) => void) | null = null;
+
+/** Wire the resume-marker writer (once, at startup). */
+export function setResumeWriter(fn: (ids: string[]) => void): void {
+  resumeWriter = fn;
+}
+
 /** Wire the pending-auto-continue predicate (once, at startup). */
 export function setAnyPendingProvider(fn: () => boolean): void {
   anyPendingAutoContinue = fn;
@@ -57,6 +68,8 @@ export function _resetForTest(): void {
   exitHandler = null;
   spawnHandler = null;
   anyPendingAutoContinue = null;
+  resumeIds.clear();
+  resumeWriter = null;
   if (idleListenerInstalled) {
     dispatchState.removeAllListeners('idle');
     idleListenerInstalled = false;
@@ -104,8 +117,9 @@ function ensureIdleListener(): void {
 }
 
 /** Request a graceful restart. Server will restart when all dispatches complete. */
-export function requestRestart(): void {
-  log('Restart requested');
+export function requestRestart(opts: { resumeSessionId?: string } = {}): void {
+  log('Restart requested' + (opts.resumeSessionId ? ` (resume ${opts.resumeSessionId.slice(0, 8)})` : ''));
+  if (opts.resumeSessionId) resumeIds.add(opts.resumeSessionId);
   restartRequested = true;
   ensureIdleListener();
   checkAndRestart();
@@ -143,6 +157,16 @@ function checkAndRestart(): void {
   }
 
   log('All dispatches complete, initiating restart');
+
+  // Losing a resume is better than refusing to restart, so a failure only logs.
+  if (resumeIds.size > 0 && resumeWriter) {
+    try {
+      resumeWriter([...resumeIds]);
+    } catch (err) {
+      log(`Resume marker write failed: ${(err as Error)?.name ?? 'error'}`);
+    }
+    resumeIds.clear();
+  }
 
   if (onAllIdleCallback) {
     try {

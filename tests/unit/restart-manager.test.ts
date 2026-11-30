@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   getActiveDispatches,
   requestRestart,
@@ -8,6 +8,7 @@ import {
   _setTestHandlers,
   setAnyPendingProvider,
   replacementEnv,
+  setResumeWriter,
 } from '../../src/restart-manager.js';
 import { dispatchState } from '../../src/dispatch-state.js';
 
@@ -209,5 +210,40 @@ describe('restart-manager', () => {
       // Clean up
       end('s1');
     });
+  });
+});
+
+describe('restart resume requests', () => {
+  beforeEach(() => {
+    _resetForTest();
+    for (const id of Array.from(dispatchState.getAllActive().keys())) dispatchState.end(id);
+  });
+
+  it('writes the resume ids before the spawn and exit handlers run', () => {
+    const order: string[] = [];
+    setResumeWriter(ids => { order.push('write:' + ids.join(',')); });
+    _setTestHandlers({ onSpawn: () => order.push('spawn'), onExit: () => order.push('exit') });
+    start('busy');
+    requestRestart({ resumeSessionId: 'a' });
+    requestRestart({ resumeSessionId: 'a' });
+    requestRestart({ resumeSessionId: 'b' });
+    end('busy');
+    expect(order).toEqual(['write:a,b', 'spawn', 'exit']);
+  });
+
+  it('still restarts when the writer throws', () => {
+    const order: string[] = [];
+    setResumeWriter(() => { throw new Error('disk'); });
+    _setTestHandlers({ onSpawn: () => order.push('spawn'), onExit: () => order.push('exit') });
+    requestRestart({ resumeSessionId: 'a' });
+    expect(order).toEqual(['spawn', 'exit']);
+  });
+
+  it('writes nothing without a resume request', () => {
+    const writer = vi.fn();
+    setResumeWriter(writer);
+    _setTestHandlers({ onSpawn: () => undefined, onExit: () => undefined });
+    requestRestart();
+    expect(writer).not.toHaveBeenCalled();
   });
 });

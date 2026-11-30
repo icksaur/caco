@@ -15,6 +15,8 @@ const restartManager = vi.hoisted(() => ({
 vi.mock('../../src/applet-state.js', () => appletState);
 vi.mock('../../src/applet-store.js', () => appletStore);
 vi.mock('../../src/restart-manager.js', () => restartManager);
+const restartResume = vi.hoisted(() => ({ nextChain: vi.fn(() => ({ chain: 1, blocked: false })) }));
+vi.mock('../../src/restart-resume.js', () => restartResume);
 
 import {
   APPLET_HOWTO,
@@ -268,6 +270,30 @@ describe('applet tool handlers', () => {
       activeDispatches: 2,
       pid: process.pid,
     });
+  });
+
+  it('does not resume by default', async () => {
+    restartManager.requestRestart.mockClear();
+    restartManager.getActiveDispatches.mockReturnValue(0);
+    const out = await getTool(createTools(), 'restart_server').handler({});
+    expect(restartManager.requestRestart).toHaveBeenCalledWith({});
+    expect(out.textResultForLlm).not.toContain('receive a message');
+  });
+
+  it('records the caller when resume is true', async () => {
+    restartManager.requestRestart.mockClear();
+    restartManager.getActiveDispatches.mockReturnValue(0);
+    const out = await getTool(createTools(), 'restart_server').handler({ resume: true });
+    expect(restartManager.requestRestart).toHaveBeenCalledWith({ resumeSessionId: 'sess-1' });
+    expect(out.textResultForLlm).toContain('this session will receive a message');
+  });
+
+  it('says so and does not resume at the chain cap', async () => {
+    restartManager.requestRestart.mockClear();
+    restartResume.nextChain.mockReturnValueOnce({ chain: 6, blocked: true });
+    const out = await getTool(createTools(), 'restart_server').handler({ resume: true });
+    expect(restartManager.requestRestart).toHaveBeenCalledWith({});
+    expect(out.textResultForLlm).toContain('Auto-resume skipped');
   });
 });
 

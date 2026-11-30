@@ -56,7 +56,7 @@ const realMeta: ResumeMeta = {
 };
 
 function log(msg: string): void {
-  console.log(`[RESUME] ${msg}`);
+  console.log(`[RESTART-RESUME] ${msg}`);
 }
 
 export function isResumableId(id: unknown): id is string {

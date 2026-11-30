@@ -234,7 +234,11 @@ describe('validateOverviewPayload', () => {
     const withUsage = { ...base(), usage };
     const ok = validateOverviewPayload(withUsage);
     expect(ok.ok && ok.value.usage).toEqual(usage);
-    for (const badUsage of [{ ...usage, credits: -1 }, { ...usage, peak: { day: 'x', credits: 1 } }, { ...usage, requests: 'many' }, 'lots']) {
+    for (const badUsage of [
+      { ...usage, credits: -1 }, { ...usage, peak: { day: 'x', credits: 1 } }, { ...usage, requests: 'many' }, 'lots',
+      { ...usage, days: 7 }, { ...usage, days: 30.5 }, { ...usage, requests: 4.5 }, { ...usage, activeDays: 99 },
+      { ...usage, credits: 1e308 }, { ...usage, unpricedRequests: 5 }, { ...usage, last7Credits: 50 },
+    ]) {
       const r = validateOverviewPayload({ ...base(), usage: badUsage });
       expect(r.ok).toBe(true);
       if (r.ok) expect(r.value.usage).toBeUndefined();

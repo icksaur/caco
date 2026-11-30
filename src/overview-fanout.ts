@@ -271,6 +271,10 @@ export function validateOverviewPayload(v: unknown): { ok: true; value: SessionO
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** The only window the overview reports (spec-usage-month). */
+const USAGE_SUMMARY_DAYS = 30;
+/** Far above any real month of spend; rejects absurd values like 1e308. */
+const MAX_USAGE_CREDITS = 1e9;
 
 /** A peer's usage summary (spec-usage-month), rebuilt from known fields, or
  *  undefined when absent or malformed. */
@@ -278,19 +282,25 @@ export function cleanUsage(v: unknown): UsageSummary | undefined {
   if (v === undefined) return undefined;
   try {
     const u = obj(v, 'bad usage');
-    const nonNeg = (x: unknown) => { const n = num(x, 'bad usage'); return n >= 0 ? n : bad('bad usage'); };
+    const credits = (x: unknown) => { const n = num(x, 'bad usage'); return n >= 0 && n <= MAX_USAGE_CREDITS ? n : bad('bad usage'); };
+    const count = (x: unknown) => (Number.isSafeInteger(x) && (x as number) >= 0 ? x as number : bad('bad usage'));
+    if (u.days !== USAGE_SUMMARY_DAYS) bad('bad usage');
     let peak: UsageSummary['peak'] = null;
     if (u.peak !== null) {
       const p = obj(u.peak, 'bad usage');
       const day = str(p.day, 'bad usage', 10);
       if (!DAY_RE.test(day)) bad('bad usage');
-      peak = { day, credits: nonNeg(p.credits) };
+      peak = { day, credits: credits(p.credits) };
     }
-    return {
-      days: nonNeg(u.days), credits: nonNeg(u.credits), requests: nonNeg(u.requests),
-      unpricedRequests: nonNeg(u.unpricedRequests), partialRequests: nonNeg(u.partialRequests),
-      last7Credits: nonNeg(u.last7Credits), activeDays: nonNeg(u.activeDays), peak,
+    const out: UsageSummary = {
+      days: USAGE_SUMMARY_DAYS, credits: credits(u.credits), requests: count(u.requests),
+      unpricedRequests: count(u.unpricedRequests), partialRequests: count(u.partialRequests),
+      last7Credits: credits(u.last7Credits), activeDays: count(u.activeDays), peak,
     };
+    // Relationships a real summary always satisfies.
+    if (out.activeDays > out.days || out.unpricedRequests + out.partialRequests > out.requests
+      || out.last7Credits > out.credits + 1e-6 || (peak && peak.credits > out.credits + 1e-6)) bad('bad usage');
+    return out;
   } catch {
     return undefined;
   }

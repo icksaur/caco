@@ -26,6 +26,8 @@ function readView() {
 }
 
 let currentView = '7d';
+/** Bumped per load: a response for an older load (e.g. the other view) is ignored. */
+let loadSeq = 0;
 
 function el(id) { return document.getElementById(id); }
 
@@ -36,10 +38,13 @@ function show(which) {
   el('usage-chart-wrap').style.display = which === 'chart' ? 'block' : 'none';
 }
 
+/** Same rule as the session overview (spec-usage-month): whole at 100+, one
+ *  decimal from 1, two below 1. */
 function fmtCredits(n) {
   if (n === null || n === undefined) return '—';
   if (n === 0) return '0';
-  if (n < 0.01) return n.toFixed(4);
+  if (n >= 100) return Math.round(n).toLocaleString('en-US');
+  if (n >= 1) return n.toFixed(1);
   return n.toFixed(2);
 }
 
@@ -179,13 +184,16 @@ function setView(view) {
 
 async function loadUsage() {
   const view = VIEWS[currentView];
+  const seq = ++loadSeq;
   show('loading');
   try {
     const res = await fetch(view.url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
+    if (seq !== loadSeq) return;
     renderChart(payload, view);
   } catch (err) {
+    if (seq !== loadSeq) return;
     show('error');
     el('usage-error').textContent = `Failed to load usage: ${err.message}`;
   }

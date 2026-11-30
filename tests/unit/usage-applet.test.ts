@@ -47,7 +47,7 @@ describe('usage applet views', () => {
     await boot();
     expect(fetchMock).toHaveBeenCalledWith('api/usage/hourly?days=7');
     expect(text('usage-chart-caption')).toBe('Credits per hour · past 7 days');
-    expect(text('usage-summary')).toBe('2.00 cr over 7d');
+    expect(text('usage-summary')).toBe('2.0 cr over 7d');
   });
 
   it('switches to 30 days daily, labels UTC days, and remembers the choice', async () => {
@@ -56,7 +56,7 @@ describe('usage applet views', () => {
     await new Promise(r => setTimeout(r, 0));
     expect(fetchMock).toHaveBeenLastCalledWith('api/usage/daily?days=30');
     expect(text('usage-chart-caption')).toBe('Credits per UTC day · past 30 days');
-    expect(text('usage-summary')).toBe('6.00 cr over 30d');
+    expect(text('usage-summary')).toBe('6.0 cr over 30d');
     expect(bars()).toHaveLength(2);
     expect(bars()[0].title.startsWith('2026-11-29 (UTC day)')).toBe(true);
     expect(memoryStorage.getItem('caco:usage:view')).toBe('30d');
@@ -68,6 +68,22 @@ describe('usage applet views', () => {
     expect(fetchMock).toHaveBeenCalledWith('api/usage/daily?days=30');
     await boot('bogus');
     expect(fetchMock).toHaveBeenCalledWith('api/usage/hourly?days=7');
+  });
+
+  it('ignores a late response for the view it left', async () => {
+    let releaseHourly!: () => void;
+    await boot();
+    const impl = (url: string): Promise<unknown> => (url.includes('hourly')
+      ? new Promise(res => { releaseHourly = () => { res({ ok: true, json: () => Promise.resolve(hourly) }); }; })
+      : Promise.resolve({ ok: true, json: () => Promise.resolve(daily) }));
+    fetchMock.mockImplementation(impl as never);
+    document.getElementById('usage-refresh')!.click();
+    document.getElementById('usage-view-30d')!.click();
+    await new Promise(r => setTimeout(r, 0));
+    releaseHourly();
+    await new Promise(r => setTimeout(r, 0));
+    expect(text('usage-summary')).toBe('6.0 cr over 30d');
+    expect(bars()).toHaveLength(2);
   });
 
   it('refresh reloads the current view', async () => {

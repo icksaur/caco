@@ -293,7 +293,7 @@ describe('pin glyph (pager parity)', () => {
     expect(v.wakes[0].glyph).toBe('🔥');
   });
 
-  it('omits the glyph for a named folder, no folder, and busy rows', () => {
+  it('omits the glyph for a named folder or no folder, and carries it on busy rows', () => {
     const v = buildPagerView([
       input({ sessionId: 'a', folder: 'Work', wake }),
       input({ sessionId: 'b' }),
@@ -301,7 +301,7 @@ describe('pin glyph (pager parity)', () => {
     ], 1, 1, NOW);
     for (const w of v.waiting) expect(w).not.toHaveProperty('glyph');
     expect(v.wakes[0]).not.toHaveProperty('glyph');
-    for (const b of v.busy) expect(b).not.toHaveProperty('glyph');
+    expect(v.busy).toEqual([expect.objectContaining({ sessionId: 'c', glyph: '🔥' })]);
   });
 });
 

@@ -75,6 +75,8 @@ export interface PagerBusyEntry {
   sessionId: string;
   name: string;
   wake?: PagerWakeBadge;
+  /** The pin glyph, when the session's folder is a single emoji. */
+  glyph?: string;
 }
 
 export interface PagerWaitingEntry {
@@ -234,7 +236,7 @@ export function buildPagerView(
   inputs = inputs.filter(i => !i.archived);
   const busy = inputs
     .filter(i => i.isBusy)
-    .map(i => withWake({ sessionId: i.sessionId, name: titleOf(i) }, i))
+    .map(i => withGlyph(withWake({ sessionId: i.sessionId, name: titleOf(i) }, i), i))
     .sort(compareBusy);
 
   // Pinned (glyph-folder) sessions first, like the session list, and before the

@@ -141,8 +141,9 @@ already renders in root. It must not unpin.
 ### Pager: read-only glyph and find box
 
 The pager (`public/pager.html`, also the merged portal pager) shows the glyph
-at the top-right of waiting cards and wake cards, never on running rows. It is
-not interactive there. Pinned waiting cards and wakes sort first, both on one
+at the top-right of waiting cards and wake cards, and at the far right of
+running rows, so a pin does not vanish while its session works. It is not
+interactive there. Pinned waiting cards and wakes sort first, both on one
 instance (before the waiting cap, so a pin is never cut) and in the merged
 portal board. The server sends `glyph` on those entries only when the
 folder is a glyph folder (`src/pager-view.ts`), and the portal re-validates it

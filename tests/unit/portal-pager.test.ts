@@ -270,14 +270,15 @@ describe('createPortalPager (P5, P6)', () => {
 describe('pin glyph passthrough', () => {
   it('keeps a single-emoji glyph and drops anything else', () => {
     const v = parsePagerView({
-      busy: [{ sessionId: 'b1', name: 'x', glyph: '🔥' }],
+      busy: [{ sessionId: 'b1', name: 'x', glyph: '🔥' }, { sessionId: 'b2', name: 'y', glyph: 'Work' }],
       waiting: [waiting('w1', '', { glyph: '🔥' }), waiting('w2', '', { glyph: 'Work' }), waiting('w3', '')],
       wakes: [
         { sessionId: 'k1', name: 't', everyHours: 1, nextWakeAt: '', glyph: '⭐' },
         { sessionId: 'k2', name: 't', everyHours: 1, nextWakeAt: '', glyph: '<b>' },
       ],
     })!;
-    expect(v.busy[0]).not.toHaveProperty('glyph');
+    expect(v.busy[0].glyph).toBe('🔥');
+    expect(v.busy[1]).not.toHaveProperty('glyph');
     expect(v.waiting[0].glyph).toBe('🔥');
     expect(v.waiting[1]).not.toHaveProperty('glyph');
     expect(v.waiting[2]).not.toHaveProperty('glyph');

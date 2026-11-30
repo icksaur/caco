@@ -530,6 +530,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
       row.appendChild(linkName(el('span', 'run-name', b.name || b.sessionId.slice(0, 8)), b));
       var rb = wakeBadge(b.wake);
       if (rb) row.appendChild(rb);
+      if (b.glyph) row.appendChild(pin(b.glyph));
       runningEl.appendChild(row);
     });
     // Portal mode: an instance that is not live says so in its own row, so a

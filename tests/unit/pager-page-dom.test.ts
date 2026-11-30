@@ -677,7 +677,7 @@ describe('find box (session-list parity)', () => {
 });
 
 describe('pin glyph', () => {
-  it('renders the glyph on waiting and wake cards only', async () => {
+  it('renders the glyph on waiting cards, wake cards and running rows', async () => {
     const soon = new Date(Date.now() + 3600000).toISOString();
     await deliver({
       ...view([entry({ glyph: '🔥' }), entry({ sessionId: 's-2', name: 'plain' })], [{ sessionId: 'b-1', name: 'busy', glyph: '🔥' }]),
@@ -686,7 +686,9 @@ describe('pin glyph', () => {
     expect(cards()[0].querySelector('.card-head .card-pin')?.textContent).toBe('🔥');
     expect(cards()[1].querySelector('.card-pin')).toBeNull();
     expect(document.querySelector('.wake-card .card-pin')?.textContent).toBe('⭐');
-    expect(document.querySelector('.run-row .card-pin')).toBeNull();
+    const row = document.querySelector('.run-row')!;
+    expect(row.lastElementChild?.className).toBe('card-pin');
+    expect(row.lastElementChild?.textContent).toBe('🔥');
   });
 });
 

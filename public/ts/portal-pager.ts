@@ -22,7 +22,7 @@ export interface PortalPeer { id: string; url: string; name: string; frameOrigin
 const frameOriginOf = (p: PortalPeer): string | null => p.frameOrigin ?? originOf(p.url);
 
 export interface WakeBadge { everyHours: number; nextWakeAt?: string; pausedReason?: string; failed?: true; archived?: true }
-export interface BusyEntry { sessionId: string; name: string; wake?: WakeBadge }
+export interface BusyEntry { sessionId: string; name: string; wake?: WakeBadge; glyph?: string }
 export interface WaitingEntry { sessionId: string; name: string; cwd: string; idleAt: string; options: string[]; wake?: WakeBadge; glyph?: string }
 export interface WakeEntry {
   sessionId: string; name: string; everyHours: number; nextWakeAt: string;
@@ -91,7 +91,8 @@ export function parsePagerView(raw: unknown): PagerView | null {
     const o = (b ?? {}) as Record<string, unknown>;
     if (!isValidSessionId(o.sessionId)) continue;
     const wake = parseWakeBadge(o.wake);
-    busy.push({ sessionId: o.sessionId, name: str(o.name, 300), ...(wake ? { wake } : {}) });
+    const glyph = isGlyphFolder(o.glyph as string) ? (o.glyph as string).trim() : undefined;
+    busy.push({ sessionId: o.sessionId, name: str(o.name, 300), ...(wake ? { wake } : {}), ...(glyph ? { glyph } : {}) });
   }
   const waiting: WaitingEntry[] = [];
   for (const w of r.waiting as unknown[]) {

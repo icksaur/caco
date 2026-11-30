@@ -312,6 +312,7 @@ Returns: `{ "ok": true, "sessionId": "uuid" }`
   "fromSession": "string (optional, for agent-to-agent calls)",
   "fromPeer": "{ instanceId, instanceName, sessionId } (required for source 'peer')",
   "scheduleSlug": "string (optional, for scheduler-originated messages)",
+  "notAfter": "ISO time (optional, scheduler messages only; 410 EXPIRED if not admitted by then)",
   "correlationId": "string (required for agent calls)"
 }
 ```

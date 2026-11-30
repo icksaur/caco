@@ -108,15 +108,21 @@ child finishes its resumed turn; that is the same as any child turn today.
 
 Delivery takes the marker and, for each entry, POSTs
 `/api/sessions/<id>/messages` on `SERVER_URL` with
-`{ prompt: RESUME_PROMPT, source: 'scheduler', scheduleSlug: 'restart' }`.
+`{ prompt: RESUME_PROMPT, source: 'scheduler', scheduleSlug: 'restart', notAfter }`.
 Entries are sent one at a time:
 
-- Each POST has a 20 s deadline (`AbortSignal.timeout`); the route awaits an
-  inactive session's resume, so one stalled session must not block the rest.
+- Each POST is bounded by `min(20 s, overall deadline, marker expiry)`, both
+  as a client abort and as `notAfter`. The route refuses (410) a scheduler
+  message whose `notAfter` has passed, checked on arrival and again after it
+  resumes an inactive session, so a client that gave up cannot cause a late
+  turn. `notAfter` on a non-scheduler message is a 400.
 - The marker age is re-checked before every POST, so a slow earlier entry
   cannot push a later one past `RESUME_MAX_AGE_MS`.
-- The whole delivery has a 60 s deadline, after which the remaining entries are
-  dropped and logged, and boot continues to start the other producers.
+- The whole delivery has a 60 s absolute deadline, after which the remaining
+  entries are dropped and logged, and boot continues to start the other
+  producers.
+- A session whose meta write throws or returns false is left out; the others
+  are still written.
 - A non-2xx, timeout, or network error is logged and the next entry is tried.
   No retry: the marker is already gone, and a retry loop on a broken session
   is worse than a missed resume, which a human recovers from with one message.

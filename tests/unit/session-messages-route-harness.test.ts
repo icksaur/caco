@@ -591,3 +591,33 @@ describe('session messages route harness', () => {
     });
   });
 });
+
+describe('notAfter admission deadline (spec-restart-resume)', () => {
+  it('400s notAfter on a non-scheduler message or with a bad time', async () => {
+    expect((await postJson('/sessions/s1/messages', { prompt: 'hi', notAfter: new Date(Date.now() + 60_000).toISOString() })).status).toBe(400);
+    expect((await postJson('/sessions/s1/messages', { prompt: 'hi', source: 'scheduler', scheduleSlug: 'restart', notAfter: 'soon' })).status).toBe(400);
+    expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+
+  it('410s an already-expired message without touching the session', async () => {
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi', source: 'scheduler', scheduleSlug: 'restart', notAfter: new Date(Date.now() - 1000).toISOString() });
+    expect(res.status).toBe(410);
+    expect(routeMocks.sessionManager.resume).not.toHaveBeenCalled();
+    expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+
+  it('dispatches a scheduler message admitted in time', async () => {
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi', source: 'scheduler', scheduleSlug: 'restart', notAfter: new Date(Date.now() + 60_000).toISOString() });
+    expect(res.status).toBe(200);
+    expect(routeMocks.sessionManager.startDispatch).toHaveBeenCalled();
+  });
+
+  it('does not dispatch when the deadline passes while the session resumes', async () => {
+    routeMocks.sessionManager.isActive.mockReturnValueOnce(false);
+    routeMocks.sessionManager.resume.mockImplementationOnce(() => new Promise<void>(r => setTimeout(r, 150)));
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi', source: 'scheduler', scheduleSlug: 'restart', notAfter: new Date(Date.now() + 50).toISOString() });
+    expect(res.status).toBe(410);
+    expect(routeMocks.sessionManager.resume).toHaveBeenCalledOnce();
+    expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+});

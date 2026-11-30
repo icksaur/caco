@@ -87,7 +87,9 @@ export function writeResumeMarker(
     if (!meta.get(id)) { log(`Skipping ${id.slice(0, 8)}: no session meta`); continue; }
     const { chain, blocked } = nextChain(id, meta);
     if (blocked) { log(`Skipping ${id.slice(0, 8)}: ${RESUME_MAX_CHAIN} resumes in a row without a human message`); continue; }
-    if (!meta.setChain(id, chain)) { log(`Skipping ${id.slice(0, 8)}: could not record the resume chain`); continue; }
+    let recorded = false;
+    try { recorded = meta.setChain(id, chain); } catch { recorded = false; }
+    if (!recorded) { log(`Skipping ${id.slice(0, 8)}: could not record the resume chain`); continue; }
     entries.push({ id, chain });
   }
   if (entries.length === 0) return [];
@@ -150,13 +152,13 @@ export function takeResumeMarker(
   return { writtenAtMs, entries };
 }
 
-export type ResumePost = (id: string, prompt: string, signal: AbortSignal) => Promise<number>;
+export type ResumePost = (id: string, prompt: string, signal: AbortSignal, notAfter: string) => Promise<number>;
 
-const realPost: ResumePost = async (id, prompt, signal) => {
+const realPost: ResumePost = async (id, prompt, signal, notAfter) => {
   const res = await fetch(`${SERVER_URL}/api/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, source: 'scheduler', scheduleSlug: 'restart' }),
+    body: JSON.stringify({ prompt, source: 'scheduler', scheduleSlug: 'restart', notAfter }),
     signal,
   });
   return res.status;
@@ -176,16 +178,21 @@ export async function deliverRestartResume(
   let delivered = 0;
   try {
     const { writtenAtMs, entries } = takeResumeMarker({ fs: deps.fs, now, path: deps.path });
-    const start = now();
+    const deadline = now() + RESUME_DELIVERY_DEADLINE_MS;
+    const expiry = writtenAtMs + RESUME_MAX_AGE_MS;
     for (const e of entries) {
       const short = e.id.slice(0, 8);
-      if (now() - start > RESUME_DELIVERY_DEADLINE_MS) { log('Delivery deadline passed; dropping the rest'); break; }
-      if (now() - writtenAtMs > RESUME_MAX_AGE_MS) { log(`Skipping ${short}: marker too old`); continue; }
+      const t = now();
+      if (t >= deadline) { log('Delivery deadline passed; dropping the rest'); break; }
+      if (t >= expiry) { log(`Skipping ${short}: marker too old`); continue; }
+      // Each send is bounded by the overall deadline and the marker's age; the
+      // route enforces the same instant, so a late admission cannot start a turn.
+      const until = Math.min(t + RESUME_POST_TIMEOUT_MS, deadline, expiry);
       const m = meta.get(e.id);
       if (!m) { log(`Skipping ${short}: session not found`); continue; }
       if (m.folder === AUTO_ARCHIVE_FOLDER) { log(`Skipping ${short}: in auto-archive`); continue; }
       try {
-        const status = await post(e.id, RESUME_PROMPT, AbortSignal.timeout(RESUME_POST_TIMEOUT_MS));
+        const status = await post(e.id, RESUME_PROMPT, AbortSignal.timeout(Math.max(1, until - t)), new Date(until).toISOString());
         if (status >= 200 && status < 300) { delivered++; log(`Resumed ${short}`); }
         else log(`Resume of ${short} refused: HTTP ${status}`);
       } catch (err) {

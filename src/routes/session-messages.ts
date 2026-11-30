@@ -184,7 +184,7 @@ function scheduleNetworkRetry(
 router.post('/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const requestId = (req.headers['x-request-id'] as string) || `srv-${Date.now().toString(36)}`;
-  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode } = req.body as {
+  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter } = req.body as {
     prompt?: string;
     imageData?: string;
     appletState?: Record<string, unknown>;
@@ -196,12 +196,31 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     scheduleSlug?: string;
     correlationId?: string;
     mode?: 'immediate' | 'enqueue';
+    /** ISO. A scheduler message not admitted by then is refused (spec-restart-resume). */
+    notAfter?: unknown;
   };
   
   const clientId = req.headers['x-client-id'] as string | undefined;
   
   if (!prompt) {
     res.status(400).json({ error: 'prompt is required' });
+    return;
+  }
+
+  // Admission deadline (spec-restart-resume): the client may give up (timeout)
+  // while this route is still resuming the session; without a server-side check
+  // the turn would start anyway, late and unasked for.
+  let notAfterMs: number | undefined;
+  if (notAfter !== undefined) {
+    notAfterMs = typeof notAfter === 'string' ? Date.parse(notAfter) : NaN;
+    if (source !== 'scheduler' || !Number.isFinite(notAfterMs)) {
+      res.status(400).json({ error: "notAfter requires source:'scheduler' and an ISO time" });
+      return;
+    }
+  }
+  const expired = (): boolean => notAfterMs !== undefined && Date.now() > notAfterMs;
+  if (expired()) {
+    res.status(410).json({ error: 'Message expired before dispatch', code: 'EXPIRED' });
     return;
   }
   
@@ -385,6 +404,11 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     }
   }
   
+  if (expired()) {
+    res.status(410).json({ error: 'Message expired before dispatch', code: 'EXPIRED' });
+    return;
+  }
+
   // Only record agent-to-agent calls in correlation chain (not user/applet/scheduler messages)
   if (correlationId) {
     sessionManager.recordAgentCall(effectiveCorrelationId, sessionId);

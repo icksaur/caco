@@ -72,6 +72,15 @@ describe('writeResumeMarker', () => {
     expect(meta.data[A].restartResumeChain).toBe(RESUME_MAX_CHAIN);
   });
 
+  it('skips only the session whose meta write throws', () => {
+    const fs = memFs();
+    const meta = memMeta({ [A]: {}, [B]: {} });
+    const orig = meta.setChain;
+    meta.setChain = (id, chain) => { if (id === A) throw new Error('EPERM'); return orig(id, chain); };
+    expect(writeResumeMarker([A, B], { fs, meta, path: P })).toEqual([{ id: B, chain: 1 }]);
+    expect(fs.files.has(P)).toBe(true);
+  });
+
   it('caps the number of sessions', () => {
     const ids = Array.from({ length: RESUME_MAX_SESSIONS + 3 }, (_, i) => 's' + i);
     const meta = memMeta(Object.fromEntries(ids.map(id => [id, {}])));
@@ -119,7 +128,7 @@ describe('deliverRestartResume', () => {
   const three = () => marker({ sessions: [{ id: A, chain: 1 }, { id: B, chain: 1 }, { id: C, chain: 1 }] });
 
   it('posts one scheduler message per entry and skips missing and archived sessions', async () => {
-    const post = vi.fn((_id: string, _prompt: string, _signal: AbortSignal) => Promise.resolve(200));
+    const post = vi.fn((_id: string, _prompt: string, _signal: AbortSignal, _notAfter: string) => Promise.resolve(200));
     const meta = memMeta({ [A]: {}, [C]: { folder: AUTO_ARCHIVE_FOLDER } });
     const n = await deliverRestartResume({ fs: memFs(three()), meta, post, now: () => NOW, path: P });
     expect(n).toBe(1);
@@ -138,13 +147,23 @@ describe('deliverRestartResume', () => {
     expect(post).toHaveBeenCalledTimes(3);
   });
 
-  it('gives each post its own timeout signal', async () => {
-    const signals: AbortSignal[] = [];
-    const post = vi.fn((_id: string, _p: string, s: AbortSignal) => { signals.push(s); return Promise.resolve(200); });
+  it('bounds each post and passes the same instant to the route as notAfter', async () => {
+    const seen: Array<{ signal: AbortSignal; notAfter: string }> = [];
+    const post = vi.fn((_id: string, _p: string, signal: AbortSignal, notAfter: string) => { seen.push({ signal, notAfter }); return Promise.resolve(200); });
     await deliverRestartResume({ fs: memFs(marker()), meta: memMeta({ [A]: {} }), post, now: () => NOW, path: P });
-    expect(signals).toHaveLength(1);
-    expect(signals[0].aborted).toBe(false);
-    expect(RESUME_POST_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].signal.aborted).toBe(false);
+    expect(Date.parse(seen[0].notAfter)).toBe(NOW + RESUME_POST_TIMEOUT_MS);
+  });
+
+  it('never lets a post outlive the overall deadline or the marker age', async () => {
+    const written = NOW - RESUME_MAX_AGE_MS + 5_000;
+    const fresh = marker({ writtenAt: new Date(written).toISOString() });
+    let notAfter = '';
+    const post = vi.fn((_id: string, _p: string, _s: AbortSignal, n: string) => { notAfter = n; return Promise.resolve(200); });
+    await deliverRestartResume({ fs: memFs(fresh), meta: memMeta({ [A]: {} }), post, now: () => NOW, path: P });
+    expect(Date.parse(notAfter)).toBe(written + RESUME_MAX_AGE_MS);
+    expect(Date.parse(notAfter) - NOW).toBeLessThanOrEqual(RESUME_DELIVERY_DEADLINE_MS);
   });
 
   it('drops an entry that ages past the limit during delivery', async () => {

@@ -218,6 +218,8 @@ export default [
       'public/bundle.js.map',
       'public/portal-pager.js',
       'public/portal-pager.js.map',
+      'public/pager-filter.js',
+      'public/pager-filter.js.map',
       'applets/**',
       'tests/api.test.ts' // Integration test using node:test, not vitest
     ]

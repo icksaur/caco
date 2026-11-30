@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { describe, it, expect, vi } from 'vitest';
 import {
   BRIDGE, parseBridgeRequest, isAllowedParentOrigin, actionRequest, originOf, installPagerBridge,
@@ -150,5 +152,18 @@ describe('installPagerBridge (P2, P3)', () => {
     h.send({ type: BRIDGE.ACTION, reqId: 'r3', action: 'dismiss', sessionId: 's1' });
     await h.flush();
     expect(h.posted[0].msg).toMatchObject({ ok: false, status: 0 });
+  });
+});
+
+describe('bridge install timing', () => {
+  it('installs before main.ts awaits anything, so the portal\'s load-time watch is not missed', () => {
+    const main = readFileSync(join(process.cwd(), 'public', 'ts', 'main.ts'), 'utf8');
+    const start = main.indexOf("document.addEventListener('DOMContentLoaded'");
+    const handler = main.slice(start);
+    const install = handler.indexOf('installPagerBridge({');
+    const firstAwait = handler.search(/\bawait\s/);
+    expect(start).toBeGreaterThan(0);
+    expect(install).toBeGreaterThan(0);
+    expect(install).toBeLessThan(firstAwait);
   });
 });

@@ -95,6 +95,18 @@ async function loadPromptTemplates(): Promise<void> {
 
 // Wrap async init in void to satisfy eslint no-misused-promises
 document.addEventListener('DOMContentLoaded', () => {
+  // Merged portal pager: answer an allowed portal's pager requests (spec-portal-pager).
+  // Installed first and synchronously: the portal's watch arrives on this frame's
+  // load event, which fires before the awaited startup below finishes, and a
+  // missed watch left this instance off the merged board until the next 15 s kick.
+  if (window.parent !== window) {
+    installPagerBridge({
+      win: window,
+      allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
+      fetchFn: (...args) => fetch(...args),
+    });
+  }
+
   // Load saved theme before rendering
   const savedTheme = localStorage.getItem('caco:theme');
   if (savedTheme) {
@@ -261,14 +273,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Merged portal pager: answer an allowed portal's pager requests (spec-portal-pager).
-  if (window.parent !== window) {
-    installPagerBridge({
-      win: window,
-      allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
-      fetchFn: (...args) => fetch(...args),
-    });
-  }
 
   // Initialize hostname-based favicon and button colors
   initHostnameHash();

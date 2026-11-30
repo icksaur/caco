@@ -161,10 +161,11 @@ export function mergeBoards(
   }
   const t = (iso: string): number => { const n = Date.parse(iso); return Number.isFinite(n) ? n : 0; };
   // Array.prototype.sort is stable, so ties keep sidebar and server order.
-  waiting.sort((a, b) => t(b.idleAt) - t(a.idleAt));
+  const pin = (x: { glyph?: string }): number => (x.glyph ? 0 : 1);
+  waiting.sort((a, b) => pin(a) - pin(b) || t(b.idleAt) - t(a.idleAt));
   // Same order as one instance's list: soonest first, then archived, then paused.
   const rank = (e: WakeEntry): number => (e.pausedReason ? 2 : e.archived ? 1 : 0);
-  wakes.sort((a, b) => rank(a) - rank(b) || t(a.nextWakeAt) - t(b.nextWakeAt));
+  wakes.sort((a, b) => pin(a) - pin(b) || rank(a) - rank(b) || t(a.nextWakeAt) - t(b.nextWakeAt));
   return { busy, waiting, waitingTruncated, wakes, instances, portalOrigin };
 }
 

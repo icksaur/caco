@@ -142,7 +142,9 @@ already renders in root. It must not unpin.
 
 The pager (`public/pager.html`, also the merged portal pager) shows the glyph
 at the top-right of waiting cards and wake cards, never on running rows. It is
-not interactive there. The server sends `glyph` on those entries only when the
+not interactive there. Pinned waiting cards and wakes sort first, both on one
+instance (before the waiting cap, so a pin is never cut) and in the merged
+portal board. The server sends `glyph` on those entries only when the
 folder is a glyph folder (`src/pager-view.ts`), and the portal re-validates it
 with `isGlyphFolder` (`public/ts/portal-pager.ts`). Older instances send no
 glyph and render as before.

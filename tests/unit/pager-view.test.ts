@@ -304,3 +304,15 @@ describe('pin glyph (pager parity)', () => {
     for (const b of v.busy) expect(b).not.toHaveProperty('glyph');
   });
 });
+
+describe('pinned first (pager parity)', () => {
+  it('sorts pinned waiting and wake entries first and keeps a pin past the cap', () => {
+    const wake = { everyHours: 2, nextWakeAt: new Date(NOW + 3600000).toISOString(), armedAt: ago(1000) } as unknown as PagerSessionInput['wake'];
+    const many = Array.from({ length: PAGER_MAX_WAITING + 2 }, (_, n) =>
+      input({ sessionId: 'sess-' + String(n).padStart(4, '0'), responseOptionsAt: ago(DAY - n * 1000), wake }));
+    many[many.length - 1] = { ...many[many.length - 1], responseOptionsAt: ago(DAY + 5000), folder: '⭐' };
+    const v = buildPagerView(many, 0, 1, NOW);
+    expect(v.waiting[0].glyph).toBe('⭐');
+    expect(v.wakes[0].glyph).toBe('⭐');
+  });
+});

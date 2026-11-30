@@ -285,3 +285,15 @@ describe('pin glyph passthrough', () => {
     expect(v.wakes[1]).not.toHaveProperty('glyph');
   });
 });
+
+describe('pinned first across instances', () => {
+  it('merges pinned waiting cards and wakes ahead of newer unpinned ones', () => {
+    const recs: Record<string, InstanceRecord> = {
+      local: { view: parsePagerView({ busy: [], waiting: [waiting('w1', '2026-01-02T00:00:00Z')], wakes: [{ sessionId: 'k1', name: 'a', everyHours: 1, nextWakeAt: '2026-01-01T00:00:00Z' }] })!, lastSeen: 0, refused: false },
+      b1: { view: parsePagerView({ busy: [], waiting: [waiting('w2', '2026-01-01T00:00:00Z', { glyph: '🔥' })], wakes: [{ sessionId: 'k2', name: 'b', everyHours: 1, nextWakeAt: '2026-01-05T00:00:00Z', glyph: '🔥' }] })!, lastSeen: 0, refused: false },
+    };
+    const m = mergeBoards(peers.slice(0, 2), new Map(Object.entries(recs)), 0, 0, 'x');
+    expect(m.waiting.map(w => w.sessionId)).toEqual(['w2', 'w1']);
+    expect(m.wakes.map(w => w.sessionId)).toEqual(['k2', 'k1']);
+  });
+});

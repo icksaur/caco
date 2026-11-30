@@ -237,7 +237,11 @@ export function buildPagerView(
     .map(i => withWake({ sessionId: i.sessionId, name: titleOf(i) }, i))
     .sort(compareBusy);
 
-  const triaged = inputs.filter(i => needsTriage(i, now)).sort(compareWaiting);
+  // Pinned (glyph-folder) sessions first, like the session list, and before the
+  // cap so a pin is never the card that gets cut.
+  const pinnedFirst = (a: PagerSessionInput, b: PagerSessionInput): number =>
+    Number(isGlyphFolder(b.folder)) - Number(isGlyphFolder(a.folder));
+  const triaged = inputs.filter(i => needsTriage(i, now)).sort((a, b) => pinnedFirst(a, b) || compareWaiting(a, b));
   const shown = new Set(triaged.slice(0, PAGER_MAX_WAITING).map(i => i.sessionId));
 
   return {
@@ -256,7 +260,7 @@ export function buildPagerView(
     wakes: inputs
       .filter((i): i is PagerSessionInput & { wake: WakeState } => !!i.wake)
       .map(i => wakeEntry(i, titleOf(i), shown.has(i.sessionId)))
-      .sort(compareWakes),
+      .sort((a, b) => Number(!!b.glyph) - Number(!!a.glyph) || compareWakes(a, b)),
   };
 }
 

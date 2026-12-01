@@ -105,30 +105,14 @@ Copilot SDK → Copilot CLI → AI Models
 ## System Message
 
 The agent system message is built in \`src/prompts.ts\` → \`buildSystemMessage()\`.
-It includes applet discovery and memory, and is rebuilt on every session creation
-so a memory or applet change takes effect without a restart. Output is deterministic
-for a given memory + applet set (both sorted), so rebuilding does not disturb the
-shared prompt-cache prefix.
+It includes applet discovery, and is rebuilt on every session creation so an applet
+change takes effect without a restart. Output is deterministic for a given applet set
+(sorted), so rebuilding does not disturb the shared prompt-cache prefix.
 
 ## Documentation
 
 Read \`API.md\` for the complete API reference, \`APPLETS.md\` for applet authoring, and \`EXTENSIONS.md\` for extensions and skills.
 
-## Schedules
-
-Recurring cron-based sessions for unattended automation. REST API:
-- \`PUT /api/schedule/:slug\` — create/update. Body: \`{ "prompt": "...", "schedule": { "type": "cron", "expression": "0 9 * * *" }, "sessionConfig": { "model": "claude-sonnet", "persistSession": true } }\`
-- \`GET /api/schedule\` — list all
-- \`POST /api/schedule/:slug/run\` — trigger manually
-- \`DELETE /api/schedule/:slug\` — remove
-
-**Recommended scenarios:**
-- Self-learning system prompts (weekly analysis of chat patterns → refine copilot-instructions.md)
-- Automated server monitoring and diagnostics
-- Weekly productivity summaries via session_store_sql history queries
-- Daily planning digest from email/calendar via Gmail or Outlook MCP servers
-
-See \`API.md\` for full schema details and \`README.md\` for examples.
 
 ## Copilot-CLI Configuration
 

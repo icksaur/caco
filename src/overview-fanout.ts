@@ -53,7 +53,9 @@ class FanoutError extends Error {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const WAIT_KINDS = new Set(['turn-running', 'retry-pending', 'user-offer', 'wake', 'wake-running', 'children', 'schedule']);
+const WAIT_KINDS = new Set(['turn-running', 'retry-pending', 'user-offer', 'wake', 'wake-running', 'children']);
+/** An older peer may still report the removed slug-schedule wait; drop it. */
+const isLegacyScheduleWait = (v: unknown): boolean => isObj(v) && v.kind === 'schedule';
 const ACTIVITY = new Set(['busy', 'idle']);
 const HIDDEN = new Set(['herd-child', 'agent']);
 /** An older peer may still report the removed swarm kind; read it as agent. */
@@ -93,7 +95,6 @@ function cleanWait(v: unknown): WaitReason {
     case 'retry-pending': return { kind, attempt: num(w.attempt, 'bad wait') };
     case 'wake': return { kind, nextAt: str(w.nextAt, 'bad wait', 40) };
     case 'children': return { kind, busy: num(w.busy, 'bad wait') };
-    case 'schedule': return { kind, nextRun: str(w.nextRun, 'bad wait', 40) };
     default: return { kind } as WaitReason;
   }
 }
@@ -192,14 +193,6 @@ function cleanEntry(v: unknown, inst: { id: string; name: string }): OverviewEnt
     const b = obj(e.busy, 'bad busy');
     busy = defined({ since: str(b.since, 'bad busy', 40), pendingTools: optNum(b.pendingTools, 'bad busy'), currentIntent: optStr(b.currentIntent, 'bad busy', 500) });
   }
-  let schedule: OverviewEntry['schedule'];
-  if (e.schedule !== undefined) {
-    const sc = obj(e.schedule, 'bad schedule');
-    schedule = defined({
-      slug: str(sc.slug, 'bad schedule', 200), enabled: bool(sc.enabled, 'bad schedule'),
-      nextRun: sc.nextRun === null ? null : str(sc.nextRun, 'bad schedule', 40), lastResult: optStr(sc.lastResult, 'bad schedule', 40),
-    });
-  }
   let herd: OverviewEntry['herd'];
   if (e.herd !== undefined) {
     const h = obj(e.herd, 'bad herd');
@@ -221,10 +214,9 @@ function cleanEntry(v: unknown, inst: { id: string; name: string }): OverviewEnt
     hidden: e.hidden === undefined ? undefined : oneOf<NonNullable<OverviewEntry['hidden']>>(legacySwarm(e.hidden), HIDDEN, 'bad entry'),
     activity: oneOf<OverviewEntry['activity']>(e.activity, ACTIVITY, 'bad entry'),
     busy,
-    waits: arr(e.waits, 'bad entry', 20).map(cleanWait),
+    waits: arr(e.waits, 'bad entry', 20).filter(w => !isLegacyScheduleWait(w)).map(cleanWait),
     offer,
     wake: cleanWake(e.wake),
-    schedule,
     herd,
     duplicateOn: e.duplicateOn === undefined ? undefined : arr(e.duplicateOn, 'bad entry', 50).map(x => str(x, 'bad entry', 200)),
     lastHumanAt: optStr(e.lastHumanAt, 'bad entry', 40),

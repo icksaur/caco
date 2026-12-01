@@ -55,8 +55,6 @@ export interface SessionData {
   isUnobserved?: boolean;
   currentIntent?: string;
   contextFiles?: string[];
-  scheduleSlug?: string;
-  scheduleNextRun?: string;
   folder?: string;
   /** When a staged session becomes archivable (epoch ms), or null when it is not
    *  staged or nothing will reap it (spec-archive-staging). Derived from the same

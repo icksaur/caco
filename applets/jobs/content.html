@@ -1,18 +1,16 @@
 <div class="jobs-container">
   <div class="header">
-    <h1>📅 Scheduled Jobs</h1>
+    <h1>⏰ Session Wakes</h1>
     <button onclick="refreshJobs()" class="refresh-btn" title="Refresh">🔄</button>
   </div>
   
-  <div id="loading" class="loading">Loading jobs...</div>
+  <div id="loading" class="loading">Loading wakes...</div>
   <div id="error" class="error" style="display: none;"></div>
   <section id="wakes-section" class="wakes-section" style="display: none;">
     <h2 class="section-title">Session wakes</h2>
     <div id="wakes-list" class="jobs-list"></div>
   </section>
-  <h2 id="jobs-title" class="section-title" style="display: none;">Slug schedules</h2>
-  <div id="jobs-list" class="jobs-list"></div>
   <div id="empty" class="empty" style="display: none;">
-    <p>No scheduled jobs found</p>
+    <p>No session wakes</p>
   </div>
 </div>

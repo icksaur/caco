@@ -66,8 +66,6 @@ Returns:
       "isBusy": false,
       "isUnobserved": true,
       "currentIntent": "Reading file...",
-      "scheduleSlug": "daily-backup",
-      "scheduleNextRun": "2026-01-28T00:00:00.000Z",
       "wake": { "everyHours": 4, "nextWakeAt": "2026-11-09T20:00:00.000Z", "pausedReason": "expired" },
       "folder": "work"
     }
@@ -642,88 +640,6 @@ Returns the `style.css` file from the extension directory. 404 if extension does
 **GET /api/extensions/:slug/client.js** - Extension client JS
 
 Compiles `client.ts` from the extension directory via esbuild (ESM, bundled). Cached by mtime. 404 if extension doesn't exist, doesn't provide `"client"`, or compilation fails.
-
-## Scheduled Tasks
-
-- `GET /api/schedule` - List all schedules
-- `GET /api/schedule/:slug` - Get specific schedule
-- `PUT /api/schedule/:slug` - Create or update schedule
-- `PATCH /api/schedule/:slug` - Partial update (toggle enabled)
-- `DELETE /api/schedule/:slug` - Delete schedule
-- `POST /api/schedule/:slug/run` - Manually trigger schedule
-
-**GET /api/schedule** - List all schedules
-
-Returns:
-```json
-{
-  "schedules": [
-    {
-      "slug": "daily-backup",
-      "prompt": "Backup important files",
-      "enabled": true,
-      "schedule": { "type": "cron", "expression": "0 0 * * *" },
-      "sessionConfig": { "model": "gpt-4", "persistSession": true },
-      "lastRun": "2026-01-27T00:00:00.000Z",
-      "lastResult": "success",
-      "lastError": null,
-      "nextRun": "2026-01-28T00:00:00.000Z",
-      "sessionId": "uuid",
-      "createdAt": "2026-01-01T00:00:00.000Z",
-      "updatedAt": "2026-01-27T00:00:00.000Z"
-    }
-  ]
-}
-```
-
-**GET /api/schedule/:slug** - Get specific schedule
-
-Returns: Same structure as single schedule in list above
-
-**PUT /api/schedule/:slug** - Create or update schedule
-
-Body:
-```json
-{
-  "prompt": "string (required)",
-  "enabled": true,
-  "schedule": {
-    "type": "cron | interval",
-    "expression": "0 0 * * * (for cron)",
-    "intervalMinutes": 60
-  },
-  "sessionConfig": {
-    "model": "string (optional)",
-    "persistSession": true
-  }
-}
-```
-
-Returns: `{ slug: "daily-backup", nextRun: "2026-01-28T00:00:00.000Z", created: true }`
-
-**PATCH /api/schedule/:slug** - Partial update (toggle enabled)
-
-Body:
-```json
-{
-  "enabled": true
-}
-```
-
-Returns: `{ slug: "daily-backup", enabled: true, nextRun: "2026-01-28T00:00:00.000Z" }`
-
-**DELETE /api/schedule/:slug** - Delete schedule
-
-Returns: `{ success: true }`
-
-**POST /api/schedule/:slug/run** - Manually trigger
-
-Returns: `{ slug: "daily-backup", status: "executed", sessionId: "uuid" }`
-
-`lastResult` is `running` from the moment the prompt is accepted until the
-turn really ends (its real idle or a dispatch error), then `success`, `error`,
-or `cancelled` (the user pressed Stop). A run never reads `success` while its
-turn is still going. See [spec-scheduler](docs/spec-scheduler.md).
 
 ## Session Wakes
 

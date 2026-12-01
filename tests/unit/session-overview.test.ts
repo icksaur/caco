@@ -136,13 +136,6 @@ describe('facts only (R1)', () => {
     expect(build([s('a', { wake: wake({ lastResult: 'running' }) })], {}, { wakeLoopEnabled: false }).entries[0].waits).toEqual([{ kind: 'wake-running' }]);
   });
 
-  it('schedule: enabled with a next run is a wait; disabled is a fact', () => {
-    const on = one(s('a', {}, { schedule: { slug: 'daily', enabled: true, nextRun: '2026-11-18T09:00:00.000Z', lastResult: 'success' } }));
-    expect(on.waits).toEqual([{ kind: 'schedule', nextRun: '2026-11-18T09:00:00.000Z' }]);
-    expect(on.schedule).toEqual({ slug: 'daily', enabled: true, nextRun: '2026-11-18T09:00:00.000Z', lastResult: 'success' });
-    expect(one(s('a', {}, { schedule: { slug: 'x', enabled: false, nextRun: null } })).waits).toEqual([]);
-  });
-
   it('herd: parent missing or archived; children and busy children', () => {
     expect(build([s('c', { orchestratedBy: 'gone' })]).entries[0].herd).toEqual({ parent: 'gone', parentState: 'missing' });
     expect(build([s('p', { folder: 'auto-archive' }), s('c', { orchestratedBy: 'p' })]).entries[0].herd).toEqual({ parent: 'p', parentState: 'archived' });

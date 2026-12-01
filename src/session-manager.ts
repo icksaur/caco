@@ -356,8 +356,6 @@ interface SessionListItem {
   isUnobserved: boolean;
   currentIntent: string | null;
   contextFiles: string[] | null;
-  scheduleSlug: string | null;
-  scheduleNextRun: string | null;
   /** When a staged session becomes archivable (epoch ms), or null when not staged
    *  or nothing will reap it (spec-archive-staging). Filled by the list route. */
   archiveEligibleAt?: number | null;
@@ -1932,8 +1930,6 @@ export class SessionManager {
       const currentIntent = getCurrentIntent(sessionId, meta ?? undefined) || null;
       const contextFiles = meta?.context?.files?.slice(0, 3) || null;
       const kind: SessionKind = meta?.kind ?? 'interactive';
-      const scheduleSlug = null;
-      const scheduleNextRun = null;
 
       // Title ladder (spec-auto-name-sessions). `summary` is projected iff the
       // workspace summary is a real string; likewise `autoName`. The
@@ -1963,8 +1959,6 @@ export class SessionManager {
         isUnobserved,
         currentIntent,
         contextFiles,
-        scheduleSlug,
-        scheduleNextRun,
         folder: meta?.folder,
         orchestratedBy: meta?.orchestratedBy ?? null,
         isHerdParent: isHerdParent(sessionId),

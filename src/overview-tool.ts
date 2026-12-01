@@ -100,7 +100,6 @@ function waitText(w: WaitReason): string {
     case 'wake': return `wake ${t(w.nextAt)}`;
     case 'wake-running': return 'wake turn running';
     case 'children': return `${w.busy} busy children`;
-    case 'schedule': return `schedule ${t(w.nextRun)}`;
   }
 }
 
@@ -155,10 +154,6 @@ export function renderRow(e: OverviewEntry, wakeHistory: number): { core: string
       L.push(`wake runs (last ${runs.length}, newest first): ${runs.map(r => `#${r.slot} ${r.outcome}${r.reason ? ` (${r.reason})` : ''} ${t(r.firedAt ?? r.dueAt)}${r.offered ? ' offered' : ''}${r.final ? ' final' : ''}${r.retries ? ` ${r.retries} retries` : ''}`).join('; ')}`);
     }
     if (w.pendingRun) L.push(`wake run #${w.pendingRun.slot} in progress since ${t(w.pendingRun.firedAt)}`);
-  }
-  if (e.schedule) {
-    const s = e.schedule;
-    L.push(`schedule: ${s.slug} ${s.enabled ? 'enabled' : 'disabled'}, next ${t(s.nextRun)}${s.lastResult ? `, last ${s.lastResult}` : ''}`);
   }
   if (e.herd) {
     const h = e.herd;

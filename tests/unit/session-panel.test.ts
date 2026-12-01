@@ -51,7 +51,6 @@ function fixture(): void {
     '</div>',
     '<input type="text" id="sessionFilterInput" class="session-filter-input" placeholder="find session">',
     '<div id="sessionList"></div>',
-    '<div id="schedulesList"></div>',
     '<span id="unobservedBadge" class="hidden"></span>',
     '<span id="menuBusyIndicator" class="hidden"></span>',
     '<input id="sessionSearchInput" />'
@@ -479,7 +478,6 @@ describe('session-panel indicators and lifecycle', () => {
     const panel = await importPanel();
     mockFetch((input: FetchInput) => {
       if (String(input) === '/api/sessions') return Promise.resolve(jsonResponse({ sessions: [], sessionOrder: [] }));
-      if (String(input) === '/api/schedule') return Promise.resolve(jsonResponse({ schedules: [] }));
       return Promise.reject(new Error('unexpected fetch call'));
     });
 
@@ -490,67 +488,6 @@ describe('session-panel indicators and lifecycle', () => {
     expect(showSessionPanelMock).toHaveBeenCalledTimes(1);
     expect(refreshUsageDisplaysMock).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(document.getElementById('sessionSearchInput'));
-  });
-});
-
-describe('session-panel schedules', () => {
-  it('renders schedule states and calls run and toggle APIs from buttons', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-    const panel = await importPanel();
-    mockFetch((input: FetchInput, init?: FetchInit) => {
-      if (String(input) === '/api/schedule' && !init?.method) {
-        return Promise.resolve(jsonResponse({
-          schedules: [
-            { slug: 'overdue', enabled: true, nextRun: '2025-12-31T23:59:00.000Z' },
-            { slug: 'soon', enabled: false, nextRun: '2026-01-01T00:30:00.000Z' },
-            { slug: 'later', enabled: true, nextRun: '2026-01-01T02:00:00.000Z' },
-            { slug: 'future', enabled: true, nextRun: '2026-01-03T00:00:00.000Z' }
-          ]
-        }));
-      }
-      if (String(input) === '/api/schedule/overdue/run' && init?.method === 'POST') {
-        return Promise.resolve(jsonResponse({ started: true }));
-      }
-      if (String(input) === '/api/schedule/soon' && init?.method === 'PATCH') {
-        return Promise.resolve(jsonResponse({ enabled: true }));
-      }
-      return Promise.reject(new Error('unexpected fetch call'));
-    });
-
-    await panel.loadSchedules();
-    const rows = [...document.querySelectorAll<HTMLElement>('.schedule-item')];
-    expect(rows.map(row => row.dataset.slug)).toEqual(['overdue', 'soon', 'later', 'future']);
-    expect(rows[0].textContent).toContain('next: overdue');
-    expect(rows[1].textContent).toContain('next: 30m');
-    expect(rows[1].classList.contains('disabled')).toBe(true);
-    expect(rows[2].textContent).toContain('next: 2h');
-    expect(rows[3].querySelector('.schedule-next')?.textContent).toContain('next:');
-    expect(rows[1].querySelector<HTMLButtonElement>('.schedule-toggle')?.title).toBe('Enable');
-
-    rows[0].querySelector<HTMLButtonElement>('.schedule-run')?.click();
-    await flushPromises();
-    expect(fetchCall('/api/schedule/overdue/run', 'POST')).toBeDefined();
-
-    rows[1].querySelector<HTMLButtonElement>('.schedule-toggle')?.click();
-    await flushPromises();
-    const patch = fetchCall('/api/schedule/soon', 'PATCH');
-    expect(patch?.[1]?.body).toBe(JSON.stringify({ enabled: true }));
-  });
-
-  it('renders schedule empty and failure states', async () => {
-    const panel = await importPanel();
-    fetchMock.mockResolvedValueOnce(jsonResponse({ schedules: [] }));
-    await panel.loadSchedules();
-    expect(document.querySelector('.schedules-empty')?.textContent).toBe('no scheduled sessions');
-
-    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'nope' }, false, 500));
-    await panel.loadSchedules();
-    expect(document.querySelector('.schedules-empty')?.textContent).toBe('failed to load schedules');
-
-    fetchMock.mockRejectedValueOnce(new Error('network down'));
-    await panel.loadSchedules();
-    expect(document.querySelector('.schedules-empty')?.textContent).toBe('failed to load schedules');
   });
 });
 

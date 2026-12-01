@@ -111,8 +111,8 @@ describe('rendering (R4)', () => {
     expect(asst.length).toBe(400);
   });
 
-  it('renders nextIsFinal, duplicateOn, herd and schedule facts', () => {
-    const e = sess('w', { schedule: { slug: 'daily', enabled: true, nextRun: '2026-11-18T09:00:00.000Z' } }, {
+  it('renders nextIsFinal, duplicateOn and herd facts', () => {
+    const e = sess('w', {}, {
       lastUsedAt: ago(8 * D),
       wake: { everyMinutes: 60, registeredAt: ago(9 * D), nextWakeAt: new Date(NOW + H).toISOString(), consecutiveFailures: 0 },
     });
@@ -121,7 +121,6 @@ describe('rendering (R4)', () => {
     const text = render(local(ov)).text;
     expect(text).toContain(', next is final');
     expect(text).toContain('also on devbox');
-    expect(text).toContain('schedule: daily enabled, next 2026-11-18 09:00Z');
     expect(text).toContain('herd: child of gone (parent missing)');
   });
 

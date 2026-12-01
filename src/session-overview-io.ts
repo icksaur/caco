@@ -1,7 +1,7 @@
 /**
  * Read-only collector for the session overview (spec-session-overview, Layer 1).
  *
- * Gathers meta, workspace, dispatch/busy state, pending retries, schedules and
+ * Gathers meta, workspace, dispatch/busy state, pending retries and
  * the bounded transcript tail for every known session. It performs NO writes:
  * no meta write, no activityVersion bump, no unobserved change, no SDK call,
  * no dispatch, no resume, no history rotation. An ESLint rule on this file and
@@ -17,7 +17,6 @@ import { dispatchState } from './dispatch-state.js';
 import { sessionManager } from './session-manager.js';
 import { getCurrentIntent } from './intent-runtime.js';
 import { pendingTransientRetryAttempt } from './transient-retry.js';
-import { listSchedules, loadDefinition, loadLastRun } from './schedule-store.js';
 import { disabledToolNames } from './tool-registry.js';
 import { getInstanceIdentity } from './instance-identity.js';
 import { AUTO_ARCHIVE_FOLDER, WAKE_EXPIRE_MS } from './config.js';
@@ -39,21 +38,8 @@ export interface OverviewSources {
   pendingTools(sessionId: string): number;
   currentIntent(sessionId: string, meta: SessionMeta | null): string | undefined;
   retryAttempt(sessionId: string): number | undefined;
-  schedulesBySession(): Promise<Map<string, NonNullable<OverviewSessionInput['schedule']>>>;
   readTails(items: Array<{ sessionId: string; busy: boolean }>): Promise<Map<string, TailResult>>;
   wakeLoopEnabled(): boolean;
-}
-
-async function schedulesBySession(): Promise<Map<string, NonNullable<OverviewSessionInput['schedule']>>> {
-  const out = new Map<string, NonNullable<OverviewSessionInput['schedule']>>();
-  for (const slug of await listSchedules()) {
-    const [def, last] = await Promise.all([loadDefinition(slug), loadLastRun(slug)]);
-    if (!def || !last?.sessionId) continue;
-    const s: NonNullable<OverviewSessionInput['schedule']> = { slug, enabled: def.enabled, nextRun: last.nextRun || null };
-    if (last.lastResult) s.lastResult = last.lastResult;
-    out.set(last.sessionId, s);
-  }
-  return out;
 }
 
 /** The production sources. */
@@ -72,7 +58,6 @@ export function realOverviewSources(): OverviewSources {
     pendingTools: id => sessionManager.getPendingTools(id).length,
     currentIntent: (id, meta) => getCurrentIntent(id, meta ?? undefined) || undefined,
     retryAttempt: id => pendingTransientRetryAttempt(id),
-    schedulesBySession,
     readTails: items => readSessionTails(items),
     wakeLoopEnabled: () => !disabledToolNames().has('caco_wake'),
   };
@@ -95,11 +80,6 @@ export async function collectOverviewInputs(src: OverviewSources, opts: { contex
     const attempt = src.retryAttempt(sessionId);
     if (attempt !== undefined) s.retryAttempt = attempt;
     sessions.push(s);
-  }
-  const schedules = await src.schedulesBySession();
-  for (const s of sessions) {
-    const sch = schedules.get(s.sessionId);
-    if (sch) s.schedule = sch;
   }
   if (context !== 'none') {
     const live = sessions.filter(s => s.meta?.folder !== src.archiveFolder);

@@ -1474,7 +1474,7 @@ main {
   to { transform: rotate(360deg); }
 }
 
-/* Item action buttons (for schedules, etc.) */
+/* Item action buttons */
 .item-actions {
   flex-shrink: 0;
   display: flex;
@@ -1688,12 +1688,7 @@ body:has(#sessionView.hidden) #usageInfo {
   display: none;
 }
 
-/* Schedules section */
-.schedules-section {
-  margin-bottom: var(--space-lg);
-}
-
-/* Section headers (schedules, sessions) */
+/* Section headers */
 .section-header {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
@@ -1747,19 +1742,6 @@ body:has(#sessionView.hidden) #usageInfo {
   border-color: var(--color-text-muted);
 }
 
-.schedules-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.schedules-empty {
-  font-size: var(--text-sm);
-  color: var(--color-text-dim);
-  font-style: italic;
-  padding: var(--space-sm) 0;
-}
-
 /* Standalone page links at the foot of the session panel. Quiet by default —
    navigating away from the app shell should never compete with the session list. */
 .panel-link {
@@ -1773,78 +1755,6 @@ body:has(#sessionView.hidden) #usageInfo {
 
 .panel-link:hover {
   color: var(--color-text);
-}
-
-.schedule-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: 4px;
-  margin: 4px 0;
-  background: var(--color-selector-bg);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-
-.schedule-item:hover {
-  background: var(--color-selector-hover);
-}
-
-.schedule-item.disabled {
-  opacity: 0.5;
-}
-
-.schedule-slug {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.schedule-next {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.schedule-toggle,
-.schedule-run {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: 0.875rem;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  opacity: 0.5;
-  transition: opacity var(--transition-fast), background var(--transition-fast);
-}
-
-.schedule-toggle:hover,
-.schedule-run:hover {
-  opacity: 1;
-  background: var(--color-overlay-light);
-}
-
-.schedule-run {
-  color: var(--color-success);
-  font-size: 0.75rem;
-}
-
-.schedule-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 
 /* ========================================

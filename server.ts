@@ -36,7 +36,7 @@ import { createSurfaceTools } from './src/surface-tools.js';
 import { createBrowserTools } from './src/browser-tools.js';
 import { createToolRevealTool } from './src/tool-reveal-tool.js';
 import type { SessionIdRef, ToolFactory } from './src/types.js';
-import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, scheduleRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes } from './src/routes/index.js';
+import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes } from './src/routes/index.js';
 import { initWatchRoutes } from './src/routes/watch.js';
 import { flushAll as flushAllFileEditsCardLists } from './src/file-edits-store.js';
 import { initFileEditsRoutes, flushFileEditsCardList } from './src/routes/file-edits.js';
@@ -52,7 +52,6 @@ import { portalOrigins } from './src/security/portal-origins.js';
 import { injectPageBase, pageBasePath, BASE_PATH_HEADER } from './src/page-base.js';
 import { createPeerProxy } from './src/peer-proxy.js';
 import { loadUsageCache } from './src/usage-state.js';
-import { startScheduleManager, stopScheduleManager } from './src/schedule-manager.js';
 import { startWakeManager, stopWakeManager, wakeManager } from './src/wake-runtime.js';
 import { createWakeTool } from './src/wake-tool.js';
 import { createOverviewTool } from './src/overview-tool.js';
@@ -217,7 +216,6 @@ app.use('/api', apiRoutes);
 app.use('/api', sessionMessageRoutes);
 app.use('/api/mcp', workspaceRoutes);
 app.use('/api/mcp/auth', mcpAuthRoutes);
-app.use('/api', scheduleRoutes);
 app.use('/api', wakeRoutes);
 app.use('/api', shellRoutes);
 app.use('/api', surfaceRoutes);
@@ -383,7 +381,6 @@ async function start(): Promise<void> {
   });
   
   bootLog('starting background services');
-  startScheduleManager();
 
   // Durable usage metrics: persist one record per completed request to the
   // date-partitioned store (spec-usage-metrics). The record is built + emitted
@@ -505,7 +502,6 @@ function recordCrash(kind: string, err: unknown): void {
 process.on('SIGINT', () => {
   console.log('\n✓ Shutting down gracefully...');
   flushAllFileEditsCardLists();
-  stopScheduleManager();
   stopWakeManager();
   sessionState.shutdown()
     .then(() => sessionManager.shutdown())

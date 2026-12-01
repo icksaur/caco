@@ -199,7 +199,6 @@ const sessionState = {
   deleteSession: vi.fn(async () => undefined),
 };
 
-const getScheduleForSession = vi.fn(async (id: string) => (id === knownId ? { slug: 'daily', nextRun: 'tomorrow' } : null));
 const readSessionWorkspace = vi.fn((id: string) => ({ cwd: state.cwdById.get(id) ?? process.cwd() }));
 const searchSessionEvents = vi.fn((id: string, query: string) => ({
   totalMatches: id === knownId && query === 'needle' ? 1 : 0,
@@ -254,7 +253,6 @@ vi.mock('../../src/session-manager.js', () => {
   return { sessionManager, ForkRefusedError };
 });
 vi.mock('../../src/session-state.js', () => ({ sessionState }));
-vi.mock('../../src/schedule-store.js', () => ({ getScheduleForSession }));
 vi.mock('../../src/storage.js', () => ({
   getSessionMeta,
   setSessionMeta,
@@ -388,12 +386,12 @@ describe('sessions route harness', () => {
     expect(await (await request('/session?sessionId=inactive')).json()).toMatchObject({ sessionId: inactiveId, isActive: false, hasMessages: false });
   });
 
-  it('lists sessions with schedules, order, unobserved count, and model costs', async () => {
+  it('lists sessions with order, unobserved count, and model costs', async () => {
     const body = await (await request('/sessions')).json();
     expect(body.activeSessionId).toBe(knownId);
     expect(body.sessionOrder).toEqual([knownId, inactiveId]);
     expect(body.unobservedCount).toBe(3);
-    expect(body.sessions[0]).toMatchObject({ sessionId: knownId, scheduleSlug: 'daily', scheduleNextRun: 'tomorrow' });
+    expect(body.sessions[0]).toMatchObject({ sessionId: knownId });
     expect(body.sessions[0].wake).toEqual({ everyHours: 2, nextWakeAt: 'n', pausedReason: 'expired' });
     expect(body.sessions[1].wake).toBeNull();
     expect(body.models[0]).toMatchObject({ id: 'model-a', cost: 1, supportsReasoningEffort: true });

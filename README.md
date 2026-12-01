@@ -213,33 +213,11 @@ To triage several machines on one board, use the merged pager in the [Portal](#p
   every response is a complete snapshot, a missed update costs at most 10s of
   staleness and never leaves the board wrong.
 - **Herd children and swarm sessions raise no cards.** Each is driven and drained by
-  the agent that spawned it, so it is never waiting on a human. Scheduled runs *do*
-  raise cards — a job that finished overnight with nobody watching is the case the
+  the agent that spawned it, so it is never waiting on a human. A wake that writes a new offer
+  *does* raise a card — work that finished overnight with nobody watching is the case the
   pager exists for. Every running session shows a row regardless.
 
-### Scheduled Sessions
-
-Caco runs agentic sessions on a cron schedule — unattended, recurring automation. Slug schedules and session wakes are listed in the Job Scheduler applet (`/?applet=jobs`). Create schedules via the REST API (see `API.md`) or ask your agent to set one up. A run's result reads `running` until its turn really ends, then `success`, `error`, or `cancelled` (you pressed Stop).
-
-**Example scenarios:**
-
-- **Self-learning system prompts** — Weekly analysis of your chat patterns to refine `copilot-instructions.md`. The scheduled session reads recent conversations, identifies recurring requests and preferences, and updates your system prompt.
-- **Server monitoring** — Hourly health checks that SSH into servers, run diagnostics, and flag anomalies in a session note.
-- **Productivity summaries** — Weekly digest of what you accomplished across sessions, using `session_store_sql` to query conversation history.
-- **Daily planning digest** — Morning session that reads your calendar and email via Gmail or Outlook MCP servers, produces a prioritized daily plan.
-
-```bash
-# Example: create a weekly self-improvement schedule
-curl -X PUT http://localhost:53000/api/schedule/weekly-review \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "Review my recent sessions. Identify patterns in what I ask for. Suggest improvements to copilot-instructions.md.",
-    "schedule": { "type": "cron", "expression": "0 9 * * 1" },
-    "sessionConfig": { "model": "claude-sonnet-4.5", "persistSession": true }
-  }'
-```
-
-#### Session wakes
+### Session wakes
 
 A session can ask to be woken later with the always-available `caco_wake` tool,
 for example a long-lived session waiting on a PR review or a deployment. The
@@ -247,7 +225,7 @@ wake prompt is short (local time, time since the last wake, the session's own
 note, and how to stop). A wake that ends quietly leaves no badge. A wake that
 writes a new `caco-actions` offer marks the session unobserved and lands in the
 pager. Sessions with a wake show a "wake Nh" badge in the session list
-("wake paused" when paused), and the Job Scheduler applet lists every wake
+("wake paused" when paused), and the Session Wakes applet (`/?applet=jobs`) lists every wake
 with a Stop button.
 
 - Cadence is 1-168 hours (up to 7 days, shown as `wake 7d`; anything else fails), one wake per session. An optional

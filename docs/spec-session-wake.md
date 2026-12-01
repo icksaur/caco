@@ -1,7 +1,7 @@
 # spec-session-wake
 
 Session self-wake schedules. A session asks Caco to wake it again later,
-and the wakes appear in the Job Scheduler applet next to the slug schedules.
+and the wakes appear in the Session Wakes applet (`/?applet=jobs`).
 
 ## Goals
 
@@ -336,10 +336,7 @@ and the correlation chain.
 A `running` wake that has not settled after `WAKE_TURN_TIMEOUT_MS` (2 h) is
 recorded as an error, "no idle within timeout".
 
-**Slug schedules (done in Phase 3).** Slug runs settle the same way, by
-session, through `turn-outcome`: `running` at accept, then `success`, `error`,
-or `cancelled`. See [spec-scheduler](spec-scheduler.md), "Outcome at the real
-end of the turn". Their storage and 1 h busy defer are unchanged.
+**Slug schedules.** Removed (2026-12): wakes superseded them.
 
 ### Guards
 

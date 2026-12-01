@@ -6,7 +6,7 @@ import { withBase } from './base-path.js';
 import { setupImagePaste, removeImage } from './image-paste.js';
 import { initChatScroll } from './chat-scroll.js';
 import { loadPreferences } from './history.js';
-import { archiveSession, initSessionPanel, loadSessions, loadSchedules, getCachedSessions } from './session-panel.js';
+import { archiveSession, initSessionPanel, loadSessions, getCachedSessions } from './session-panel.js';
 import { selectModel, loadModels } from './model-selector.js';
 import { initMessageStreaming, stopStreaming } from './message-streaming.js';
 import { setupMarkdownRenderer } from './markdown-renderer.js';
@@ -153,7 +153,6 @@ document.addEventListener('DOMContentLoaded', () => {
     initSessionPanel();
     showSessionPanel();
     void loadSessions();
-    void loadSchedules();
     initUsageDisplays();
     
     registerPoundProvider(() => {

@@ -273,7 +273,6 @@ export function updateMenuIndicators(): void {
 export function showSessionManager(): void {
   showSessionPanel();
   void loadSessions();
-  void loadSchedules();
   void refreshUsageDisplays();
   
   // Focus search input for keyboard-first navigation
@@ -284,126 +283,6 @@ export function showSessionManager(): void {
       searchInput.focus();
     }
   }, 0);
-}
-
-/**
- * Load and render schedules
- */
-export async function loadSchedules(): Promise<void> {
-  const container = document.getElementById('schedulesList');
-  if (!container) return;
-  
-  try {
-    const response = await fetch('/api/schedule');
-    if (!response.ok) {
-      container.innerHTML = '<div class="schedules-empty">failed to load schedules</div>';
-      return;
-    }
-    
-    const data = await response.json();
-    const schedules = data.schedules || [];
-    
-    if (schedules.length === 0) {
-      container.innerHTML = '<div class="schedules-empty">no scheduled sessions</div>';
-      return;
-    }
-    
-    container.innerHTML = '';
-    
-    for (const schedule of schedules) {
-      const item = document.createElement('div');
-      item.className = `schedule-item${schedule.enabled ? '' : ' disabled'}`;
-      item.dataset.slug = schedule.slug;
-      
-      // Format next run time
-      let nextRunText = '';
-      if (schedule.nextRun) {
-        const nextRun = new Date(schedule.nextRun);
-        const now = new Date();
-        const diffMs = nextRun.getTime() - now.getTime();
-        
-        if (diffMs < 0) {
-          nextRunText = 'overdue';
-        } else if (diffMs < 60 * 60 * 1000) {
-          nextRunText = `${Math.round(diffMs / 60000)}m`;
-        } else if (diffMs < 24 * 60 * 60 * 1000) {
-          nextRunText = `${Math.round(diffMs / 3600000)}h`;
-        } else {
-          nextRunText = nextRun.toLocaleDateString();
-        }
-      }
-      
-      item.innerHTML = `
-        <span class="schedule-slug">${escapeHtml(schedule.slug)}</span>
-        ${nextRunText ? `<span class="schedule-next">next: ${nextRunText}</span>` : ''}
-        <div class="schedule-actions">
-          <button class="schedule-run" title="Run now">▶</button>
-          <button class="schedule-toggle" title="${schedule.enabled ? 'Disable' : 'Enable'}">
-            ${schedule.enabled ? '✓' : '○'}
-          </button>
-        </div>
-      `;
-      
-      // Run schedule immediately on run button click
-      const runBtn = item.querySelector('.schedule-run');
-      runBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void runSchedule(schedule.slug);
-      });
-      
-      // Toggle enabled state on button click
-      const toggleBtn = item.querySelector('.schedule-toggle');
-      toggleBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void toggleSchedule(schedule.slug, !schedule.enabled).then(() => loadSchedules());
-      });
-      
-      container.appendChild(item);
-    }
-  } catch (error) {
-    console.error('[SCHEDULE] Failed to load schedules:', error);
-    container.innerHTML = '<div class="schedules-empty">failed to load schedules</div>';
-  }
-}
-
-/**
- * Toggle schedule enabled state
- */
-async function toggleSchedule(slug: string, enabled: boolean): Promise<void> {
-  try {
-    const response = await fetch(`/api/schedule/${slug}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    });
-    
-    if (!response.ok) {
-      console.error('[SCHEDULE] Failed to toggle schedule:', response.status);
-    }
-  } catch (error) {
-    console.error('[SCHEDULE] Error toggling schedule:', error);
-  }
-}
-
-/**
- * Run schedule immediately
- */
-async function runSchedule(slug: string): Promise<void> {
-  try {
-    debug('SCHEDULE', 'Running:', slug);
-    const response = await fetch(`/api/schedule/${slug}/run`, {
-      method: 'POST'
-    });
-    
-    if (!response.ok) {
-      console.error('[SCHEDULE] Failed to run schedule:', response.status);
-    } else {
-      const result = await response.json();
-      debug('SCHEDULE', 'Run result:', result);
-    }
-  } catch (error) {
-    console.error('[SCHEDULE] Error running schedule:', error);
-  }
 }
 
 /**

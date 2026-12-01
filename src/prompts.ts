@@ -99,7 +99,7 @@ Offer them whenever your turn ends with 1-4 concrete next steps the user is like
 Your tool list is intentionally trimmed: rarely-used tools are DEFERRED to save per-turn tokens, so their definitions are absent until you need them. A capability being absent does NOT mean it doesn't exist. A \`<deferred_tools>\` note lists what is currently deferred — enable straight from it with \`caco_enable_tools\`.
 
 ## Caco
-This chat interface is Caco — open-source and self-extensible. You can modify its source, add extensions in \`~/.caco/extensions/\` (CSS themes, client-side JS, slash commands, custom tools), schedule unattended sessions, and configure MCP servers, skills, and hooks. **Call \`caco_docs\` before answering questions about Caco itself or setting any of that up** — it documents architecture, build commands, and features you can configure directly for the user.
+This chat interface is Caco — open-source and self-extensible. You can modify its source, add extensions in \`~/.caco/extensions/\` (CSS themes, client-side JS, slash commands, custom tools), and configure MCP servers, skills, and hooks. **Call \`caco_docs\` before answering questions about Caco itself or setting any of that up** — it documents architecture, build commands, and features you can configure directly for the user.
 
 **Applets** are interactive panels; give the user a markdown link to open one. ${appletPrompt}
 Examples: \`[View file](/?applet=files&openPath=/file)\` | \`[Git status](/?applet=git-status&path=/repo)\`

@@ -4,7 +4,7 @@
  * Inputs are what the read-only collector gathered (`session-overview-io.ts`)
  * plus `now`; the output is one entry per non-archived session with facts Caco
  * can compute exactly: why it may move again (`waits`), offer, busy, retry,
- * wake, schedule, herd and last-event context. No judgments: the consumer (an
+ * wake, herd and last-event context. No judgments: the consumer (an
  * LLM) classifies. Order is last activity descending, then key. `show` only
  * decides what is returned, and omissions are counted. No I/O, no clock.
  */
@@ -23,8 +23,7 @@ export type WaitReason =
   | { kind: 'user-offer' }
   | { kind: 'wake'; nextAt: string }
   | { kind: 'wake-running' }
-  | { kind: 'children'; busy: number }
-  | { kind: 'schedule'; nextRun: string };
+  | { kind: 'children'; busy: number };
 
 export interface WakeOverview {
   everyHours: number;
@@ -65,7 +64,6 @@ export interface OverviewEntry {
   waits: WaitReason[];
   offer?: { options: string[]; at: string | null; dismissed: boolean; ageMs: number | null; onPager: boolean };
   wake?: WakeOverview;
-  schedule?: { slug: string; enabled: boolean; nextRun: string | null; lastResult?: string };
   herd?: { parent?: string; parentState?: 'ok' | 'missing' | 'archived'; children?: number; busyChildren?: number };
   /** Hub merge only: names (or short ids) of other instances reporting the same session id. */
   duplicateOn?: string[];
@@ -89,7 +87,6 @@ export interface OverviewSessionInput {
   currentIntent?: string;
   /** Pending transient retry attempt; undefined = none pending. */
   retryAttempt?: number;
-  schedule?: { slug: string; enabled: boolean; nextRun: string | null; lastResult?: string };
   /** Absent for archived sessions (not read) or when context was not requested. */
   tail?: TailResult;
 }
@@ -250,11 +247,6 @@ function describeOne(
       && isExpired(w, meta.lastUsedAt, ms(w.nextWakeAt) ?? now, inputs.wakeExpireMs ?? DEFAULT_WAKE_EXPIRE_MS)) {
       entry.wake.nextIsFinal = true;
     }
-  }
-
-  if (i.schedule) {
-    entry.schedule = { ...i.schedule };
-    if (i.schedule.enabled && i.schedule.nextRun) entry.waits.push({ kind: 'schedule', nextRun: i.schedule.nextRun });
   }
 
   if (meta.orchestratedBy) {

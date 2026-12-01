@@ -30,11 +30,6 @@ vi.mock('../../src/session-manager.js', () => ({
     getPendingTools: () => [],
   },
 }));
-vi.mock('../../src/schedule-store.js', () => ({
-  listSchedules: async () => [],
-  loadDefinition: async () => null,
-  loadLastRun: async () => null,
-}));
 vi.mock('../../src/routes/session-messages.js', () => ({ dispatchMessage }));
 
 let server: Server;

@@ -16,7 +16,6 @@ import { join } from 'path';
 import { homedir } from 'os';
 import { sessionManager, ForkRefusedError } from '../session-manager.js';
 import { sessionState } from '../session-state.js';
-import { getScheduleForSession } from '../schedule-store.js';
 import { getSessionMeta, setSessionMeta, updateSessionMeta, getSessionData, setSessionData, listSessionData, isValidDataName, getPeers, mergePeers, addPeer, removePeer, getSessionOrder, type CacoPeer, type SessionKind } from '../storage.js';
 import { getCurrentIntent } from '../intent-runtime.js';
 import { readSessionWorkspace, searchSessionEvents, getEventVersion } from '../sdk-session-store.js';
@@ -178,14 +177,6 @@ router.get('/sessions', async (_req: Request, res: Response) => {
   const unobservedCount = unobservedTracker.getCount();
   const wakes = new Map(wakeManager.list().map(w => [w.sessionId, w.wake]));
   for (const session of sessions) {
-    const scheduleInfo = await getScheduleForSession(session.sessionId);
-    if (scheduleInfo) {
-      session.scheduleSlug = scheduleInfo.slug;
-      session.scheduleNextRun = scheduleInfo.nextRun;
-    } else {
-      session.scheduleSlug = null;
-      session.scheduleNextRun = null;
-    }
     // When a staged session becomes archivable, so the list can show the
     // remaining window (spec-archive-staging). Null when it is not staged or
     // when nothing will reap it, so the UI never promises a deadline that will

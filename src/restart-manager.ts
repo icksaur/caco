@@ -45,6 +45,16 @@ let spawnHandler: (() => void) | null = null;
 // until wired (treated as "none pending").
 let anyPendingAutoContinue: (() => boolean) | null = null;
 
+// The pending gate is bounded. A real continuation starts within milliseconds
+// of the idle, and from then on the active-dispatch wait covers it. A pending set
+// that outlives PENDING_MAX_DEFER_MS with nothing running has leaked (for example
+// a reveal whose turn errored before its idle), and must not block the restart
+// forever. Only idle events re-run the check, so a timer re-checks while gated.
+export const PENDING_RECHECK_MS = 1000;
+export const PENDING_MAX_DEFER_MS = 15_000;
+let pendingDeferSince: number | null = null;
+let pendingRecheck: ReturnType<typeof setTimeout> | null = null;
+
 // Sessions that asked to be resumed after this restart (spec-restart-resume), and
 // the writer that records them in the marker. Injected so this module stays free
 // of storage imports; null until wired.
@@ -68,6 +78,9 @@ export function _resetForTest(): void {
   exitHandler = null;
   spawnHandler = null;
   anyPendingAutoContinue = null;
+  pendingDeferSince = null;
+  if (pendingRecheck) clearTimeout(pendingRecheck);
+  pendingRecheck = null;
   resumeIds.clear();
   resumeWriter = null;
   if (idleListenerInstalled) {
@@ -143,6 +156,7 @@ function checkAndRestart(): void {
   if (!restartRequested) return;
   const active = dispatchState.getActiveCount();
   if (active > 0) {
+    pendingDeferSince = null;
     log(`Waiting for ${active} active dispatches`);
     return;
   }
@@ -152,9 +166,21 @@ function checkAndRestart(): void {
   // (spec-idle-suppression-central). The continuation's own end() re-fires 'idle',
   // re-running this check.
   if (anyPendingAutoContinue?.()) {
-    log('Waiting for pending auto-continue before restart');
-    return;
+    const now = Date.now();
+    if (pendingDeferSince === null) {
+      pendingDeferSince = now;
+      log('Waiting for pending auto-continue before restart');
+    }
+    if (now - pendingDeferSince < PENDING_MAX_DEFER_MS) {
+      if (!pendingRecheck) {
+        pendingRecheck = setTimeout(() => { pendingRecheck = null; checkAndRestart(); }, PENDING_RECHECK_MS);
+        pendingRecheck.unref?.();
+      }
+      return;
+    }
+    log(`Pending auto-continue did not start within ${PENDING_MAX_DEFER_MS / 1000}s; treating it as stale`);
   }
+  pendingDeferSince = null;
 
   log('All dispatches complete, initiating restart');
 

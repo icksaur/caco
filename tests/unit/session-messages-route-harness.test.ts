@@ -142,7 +142,27 @@ describe('session messages route harness', () => {
     const res = await postJson('/sessions/missing/messages', { prompt: 'hi' });
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'Session not found: missing' });
-    expect(routeMocks.sessionManager.resetAutoContinue).toHaveBeenCalledWith('missing');
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
+  });
+
+  it('keeps a pending reveal when a message is refused because the session is busy', async () => {
+    routeMocks.sessionManager.isBusy.mockReturnValue(true);
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi' });
+    expect(res.status).toBe(409);
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
+  });
+
+  it('re-arms auto-continue when a message starts a new dispatch', async () => {
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi' });
+    expect(res.status).toBe(200);
+    expect(routeMocks.sessionManager.resetAutoContinue).toHaveBeenCalledWith('s1');
+  });
+
+  it('keeps a pending reveal when the user steers the revealing turn', async () => {
+    routeMocks.sessionManager.isBusy.mockReturnValue(true);
+    const res = await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate' });
+    expect(res.status).toBe(200);
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
   });
 
   it('403s immediate steering from agent sources', async () => {

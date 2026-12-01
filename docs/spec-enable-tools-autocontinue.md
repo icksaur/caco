@@ -91,7 +91,12 @@ resume or protection.
   resets to `0` (and `pendingTools` is cleared) whenever a **non-autocontinue**
   dispatch starts for the session (any `source !== 'system:autocontinue'` — i.e. a
   real user/agent/applet/scheduler message), so a topic change never triggers a
-  leftover re-prompt and human activity always re-arms the budget. On
+  leftover re-prompt and human activity always re-arms the budget. The reset runs
+  only once the message is past the busy gate (it will really start a dispatch):
+  a steer, or a message refused with 409 during the revealing turn, must not wipe
+  the reveal that turn's idle is about to continue. A turn that ends in
+  `session.error` (no retry) never reaches the idle authority, so it drops its
+  pending set instead. On
   `cap-reached`, emit one `system` message — *"Auto-continue limit reached; enable
   the remaining tools and send a message to continue."* — and stop (leaving
   `pendingTools` for the operator's next message to consume or clear).

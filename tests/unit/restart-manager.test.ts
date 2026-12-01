@@ -9,6 +9,8 @@ import {
   setAnyPendingProvider,
   replacementEnv,
   setResumeWriter,
+  PENDING_MAX_DEFER_MS,
+  PENDING_RECHECK_MS,
 } from '../../src/restart-manager.js';
 import { dispatchState } from '../../src/dispatch-state.js';
 
@@ -191,6 +193,64 @@ describe('restart-manager', () => {
       dispatchState.signalIdle('s1');
 
       expect(spawned).toBe(true);
+    });
+
+    it('restarts anyway once a pending continuation is stale (nothing ever starts)', () => {
+      vi.useFakeTimers();
+      try {
+        let spawned = false;
+        _setTestHandlers({ onSpawn: () => { spawned = true; }, onExit: () => {} });
+        setAnyPendingProvider(() => true); // leaked: never clears, no idle ever re-fires
+
+        requestRestart();
+        vi.advanceTimersByTime(PENDING_MAX_DEFER_MS - PENDING_RECHECK_MS);
+        expect(spawned).toBe(false);
+
+        vi.advanceTimersByTime(PENDING_RECHECK_MS * 2);
+        expect(spawned).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('restarts on the timer re-check when the pending set clears without an idle', () => {
+      vi.useFakeTimers();
+      try {
+        let spawned = false;
+        _setTestHandlers({ onSpawn: () => { spawned = true; }, onExit: () => {} });
+        let pending = true;
+        setAnyPendingProvider(() => pending);
+
+        requestRestart();
+        pending = false;
+        vi.advanceTimersByTime(PENDING_RECHECK_MS);
+        expect(spawned).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a continuation that starts in time resets the stale clock', () => {
+      vi.useFakeTimers();
+      try {
+        let spawned = false;
+        _setTestHandlers({ onSpawn: () => { spawned = true; }, onExit: () => {} });
+        let pending = true;
+        setAnyPendingProvider(() => pending);
+
+        requestRestart();
+        vi.advanceTimersByTime(PENDING_RECHECK_MS);
+        // Continuation starts: pending consumed, dispatch running well past the cap.
+        pending = false;
+        start('s1');
+        vi.advanceTimersByTime(PENDING_MAX_DEFER_MS * 2);
+        expect(spawned).toBe(false);
+
+        end('s1');
+        expect(spawned).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

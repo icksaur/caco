@@ -188,6 +188,11 @@ clearing pending there would wrongly cancel a legitimate continuation.
   continuation starts+ends (or fails → `signalIdle`), the idle listener re-runs
   `checkAndRestart()` and restart proceeds — exactly one restart, never premature.
   Covered by an interleaving oracle.
+- **pending set leaked (nothing will ever continue)** → the gate is bounded.
+  While it defers only on pending, a 1 s timer re-checks (no idle may ever
+  re-fire). After 15 s with no dispatch running, the pending set is treated as
+  stale and the restart proceeds. A real continuation starts within milliseconds;
+  once it is running, the active-dispatch wait covers it and resets the clock.
 
 ## Acceptance
 

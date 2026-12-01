@@ -243,12 +243,6 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     return;
   }
 
-  // Any human/agent/applet/scheduler message re-arms auto-continuation: clear a
-  // stale pending reveal + reset the consecutive-continuation counter (spec-
-  // enable-tools-autocontinue P5). The continuation dispatch itself calls
-  // dispatchMessage directly (not this route), so it never resets its own budget.
-  sessionManager.resetAutoContinue(sessionId);
-  
   // Generate correlationId for non-agent messages (user/applet/scheduler)
   // This allows agent tools to inherit it for agent-to-agent communication
   const effectiveCorrelationId = correlationId || randomUUID();
@@ -300,6 +294,14 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     res.status(409).json({ error: 'Session is busy processing another message', code: 'SESSION_BUSY' });
     return;
   }
+
+  // Any human/agent/applet/scheduler message that starts a new dispatch re-arms
+  // auto-continuation: clear a stale pending reveal + reset the consecutive-
+  // continuation counter (spec-enable-tools-autocontinue P5). Only past the busy
+  // gate: a steer or a refused message during the revealing turn must not wipe the
+  // reveal its idle is about to continue. The continuation dispatch itself calls
+  // dispatchMessage directly (not this route), so it never resets its own budget.
+  sessionManager.resetAutoContinue(sessionId);
   
   // Self-POST prevention: block agent posting to its own session
   if (source === 'agent' && fromSession === sessionId) {
@@ -774,6 +776,10 @@ export async function dispatchMessage(
             scheduleNetworkRetry(sessionId, (transientAttempt ?? 0) + 1, {
               needsObservation, offerBaseline, humanRooted: humanRooted === true, lineage: startedLineage,
             });
+          } else {
+            // A failed turn never reaches the idle authority, so a reveal it made
+            // would stay pending forever (and hold the restart gate). Drop it.
+            sessionManager.clearPendingTools(sessionId);
           }
         });
         unsubscribe();

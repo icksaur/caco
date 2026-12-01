@@ -294,14 +294,6 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     res.status(409).json({ error: 'Session is busy processing another message', code: 'SESSION_BUSY' });
     return;
   }
-
-  // Any human/agent/applet/scheduler message that starts a new dispatch re-arms
-  // auto-continuation: clear a stale pending reveal + reset the consecutive-
-  // continuation counter (spec-enable-tools-autocontinue P5). Only past the busy
-  // gate: a steer or a refused message during the revealing turn must not wipe the
-  // reveal its idle is about to continue. The continuation dispatch itself calls
-  // dispatchMessage directly (not this route), so it never resets its own budget.
-  sessionManager.resetAutoContinue(sessionId);
   
   // Self-POST prevention: block agent posting to its own session
   if (source === 'agent' && fromSession === sessionId) {
@@ -410,6 +402,15 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     res.status(410).json({ error: 'Message expired before dispatch', code: 'EXPIRED' });
     return;
   }
+
+  // Root admission: every rejection is behind us, so this message WILL start a
+  // new dispatch. Only now re-arm auto-continuation: clear a stale pending reveal
+  // and reset the consecutive-continuation counter (spec-enable-tools-autocontinue
+  // P5). A steer or any refused request (busy, self-post, depth, expired, failed
+  // resume) must not wipe the reveal the current turn's idle is about to continue.
+  // The continuation dispatch calls dispatchMessage directly (not this route), so
+  // it never resets its own budget.
+  sessionManager.resetAutoContinue(sessionId);
 
   // Only record agent-to-agent calls in correlation chain (not user/applet/scheduler messages)
   if (correlationId) {

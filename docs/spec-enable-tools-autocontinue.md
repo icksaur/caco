@@ -92,9 +92,9 @@ resume or protection.
   dispatch starts for the session (any `source !== 'system:autocontinue'` — i.e. a
   real user/agent/applet/scheduler message), so a topic change never triggers a
   leftover re-prompt and human activity always re-arms the budget. The reset runs
-  only once the message is past the busy gate (it will really start a dispatch):
-  a steer, or a message refused with 409 during the revealing turn, must not wipe
-  the reveal that turn's idle is about to continue. A turn that ends in
+  only at root admission, after every rejection (busy, self-post, depth, expired,
+  failed resume): a steer, or a refused request during the revealing turn, must
+  not wipe the reveal that turn's idle is about to continue. A turn that ends in
   `session.error` (no retry) never reaches the idle authority, so it drops its
   pending set instead. On
   `cap-reached`, emit one `system` message — *"Auto-continue limit reached; enable

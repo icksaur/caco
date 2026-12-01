@@ -165,6 +165,25 @@ describe('session messages route harness', () => {
     expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['an agent self-post', { prompt: 'loop', source: 'agent', fromSession: 's1', correlationId: 'c1' }, 400],
+    ['an agent call past the depth limit', { prompt: 'w', source: 'agent', fromSession: 'deep', correlationId: 'c1' }, 400],
+    ['an expired scheduler message', { prompt: 'w', source: 'scheduler', scheduleSlug: 'restart', notAfter: new Date(Date.now() - 1000).toISOString() }, 410],
+  ])('keeps a pending reveal when the route rejects %s', async (_label, body, status) => {
+    routeMocks.sessionManager.getDispatchDepth.mockReturnValue(3);
+    const res = await postJson('/sessions/s1/messages', body);
+    expect(res.status).toBe(status);
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
+  });
+
+  it('keeps a pending reveal when resuming the session fails', async () => {
+    routeMocks.sessionManager.isActive.mockReturnValueOnce(false);
+    routeMocks.sessionManager.resume.mockRejectedValueOnce(new Error('resume broke'));
+    const res = await postJson('/sessions/s1/messages', { prompt: 'hi' });
+    expect(res.status).toBe(500);
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
+  });
+
   it('403s immediate steering from agent sources', async () => {
     const res = await postJson('/sessions/s1/messages', { prompt: 'steer', source: 'agent', mode: 'immediate' });
     expect(res.status).toBe(403);

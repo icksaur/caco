@@ -3,6 +3,15 @@
  */
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+// Hermetic: never write into the live ~/.caco (a running server watches it).
+const TEST_HOME = vi.hoisted(() => {
+  const { mkdtempSync } = require('fs') as typeof import('fs');
+  const { join: j } = require('path') as typeof import('path');
+  const { tmpdir } = require('os') as typeof import('os');
+  const home = mkdtempSync(j(tmpdir(), 'caco-test-home-'));
+  process.env.CACO_HOME = home;
+  return home;
+});
 import { 
   storeOutput, 
   getOutput, 
@@ -17,17 +26,16 @@ import {
 , updateSessionMeta } from '../../src/storage.js';
 import { existsSync, rmSync } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
 
 // Test session ID for metadata tests (uses real filesystem)
 const TEST_SESSION_ID = 'test-session-meta-' + Date.now();
-const TEST_META_DIR = join(homedir(), '.caco', 'sessions', TEST_SESSION_ID);
+const TEST_META_DIR = join(TEST_HOME, 'sessions', TEST_SESSION_ID);
 
 // Disk-backed output store: keyed by sessionId, sessionCwd is informational.
 const OUT_SESSION_A = 'test-output-session-a-' + Date.now();
 const OUT_SESSION_B = 'test-output-session-b-' + Date.now();
 const SHARED_CWD = '/test/workspace';
-const outDir = (id: string) => join(homedir(), '.caco', 'sessions', id);
+const outDir = (id: string) => join(TEST_HOME, 'sessions', id);
 
 describe('storeOutput and getOutput (disk, sessionId-keyed)', () => {
   afterEach(() => {
@@ -197,7 +205,7 @@ describe('session metadata (ensureSessionMeta, getSessionMeta, setSessionMeta)',
 
 describe('session observation tracking (markSessionObserved, markSessionIdle, isSessionUnobserved)', () => {
   const TEST_SESSION_ID = 'test-observe-session';
-  const TEST_META_DIR = join(homedir(), '.caco', 'sessions', TEST_SESSION_ID);
+  const TEST_META_DIR = join(TEST_HOME, 'sessions', TEST_SESSION_ID);
   
   beforeEach(() => {
     // Clean up test directory before each test

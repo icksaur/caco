@@ -2,10 +2,18 @@
  * Tests for src/surface-store.ts
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+// Hermetic: never write into the live ~/.caco (a running server watches it).
+const TEST_HOME = vi.hoisted(() => {
+  const { mkdtempSync } = require('fs') as typeof import('fs');
+  const { join: j } = require('path') as typeof import('path');
+  const { tmpdir } = require('os') as typeof import('os');
+  const home = mkdtempSync(j(tmpdir(), 'caco-test-home-'));
+  process.env.CACO_HOME = home;
+  return home;
+});
 import { existsSync, rmSync } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
 import {
   computeToken,
   getSurface,
@@ -22,7 +30,7 @@ function freshSessionId(): string {
 }
 
 function sessionDir(id: string): string {
-  return join(homedir(), '.caco', 'sessions', id);
+  return join(TEST_HOME, 'sessions', id);
 }
 
 function cleanup(id: string) {

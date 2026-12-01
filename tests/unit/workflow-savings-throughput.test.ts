@@ -224,3 +224,29 @@ describe('time saved inputs', () => {
     }
   });
 });
+
+describe('server-priced savings (per turn, replay excluded)', () => {
+  it('prices savings recorded during a turn at that turn\'s model, and keeps replay apart', async () => {
+    const t = await import('../../src/session-throughput.js');
+    const id = 'priced-' + Math.random();
+    t.recordWorkflowSavingsV2(id, { virtualToolCallsAvoided: 3, roundTripsSaved: 2, freshInputTokensSaved: 1_000_000, cacheReplayTokensSaved: 4_000_000, netOutputTokensSpent: 100_000 });
+    t.recordShapingSavings(id, 1_000_000);
+    t.recordUsage(id, { inputTokens: 10, cacheReadTokens: 5, outputTokens: 1 }, { input: 2, cache: 0.5, output: 10 });
+    let s = t.snapshot(id) as unknown as Record<string, number>;
+    // (2M * 2 - 100k * 10) / 1e6 = 3; replay 4M * 0.5 / 1e6 = 2.
+    expect(s.savedCreditsPriced).toBeCloseTo(3, 9);
+    expect(s.replayCreditsPriced).toBeCloseTo(2, 9);
+    expect(s.pendingSavedInput).toBe(0);
+
+    // A turn with no rates leaves the next saving pending until a priced turn.
+    t.recordShapingSavings(id, 1_000_000);
+    t.recordUsage(id, { inputTokens: 10, cacheReadTokens: 5, outputTokens: 1 }, null);
+    s = t.snapshot(id) as unknown as Record<string, number>;
+    expect(s.pendingSavedInput).toBe(1_000_000);
+    t.recordUsage(id, { inputTokens: 10, cacheReadTokens: 5, outputTokens: 1 }, { input: 1, cache: 0.1, output: 5 });
+    s = t.snapshot(id) as unknown as Record<string, number>;
+    // + 1M * 1 (shaping) + two warm turns compounding the promoted 1M fresh: the
+    // unpriced turn's compounding was carried and priced here, at 0.1.
+    expect(s.savedCreditsPriced).toBeCloseTo(3 + 1 + 2 * 0.1, 9);
+  });
+});

@@ -153,7 +153,15 @@ The **optimistic** window-replay figure is priced and displayed separately, neve
 ```
 ifSequentialCreditsSaved = (cacheReplaySaved · cachePerMtok) / 1e6   // "if calls were sequential"
 ```
-Both return `null` (tokens still shown, no credit figure) when rates are unknown (e.g. Auto).
+**Priced on the server, per turn.** Both figures are accumulated in
+`src/session-throughput.ts` (`savedCreditsPriced`, `replayCreditsPriced`), the same way
+spend is: savings recorded since the last turn (workflow fresh and output delta,
+shaping, the turn's compounding and accrued deferred defs, replay) are held by billing
+class and priced at the rates of the next turn's own model. A turn whose model has no
+rates leaves them pending for the next priced turn. So savings show in credits under
+Auto and in multi-model sessions, in the same units as spend. The footer falls back to
+pricing at the active model only for an older server, and to raw tokens only if that
+also fails.
 `netCreditsSaved` may be **negative** (a costly workflow); the UI must say so explicitly (see
 surfacing) rather than show a savings glyph.
 

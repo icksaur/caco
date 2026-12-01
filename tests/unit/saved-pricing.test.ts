@@ -55,10 +55,10 @@ describe('resolveModelRates — shared spent/saved rate resolution', () => {
   });
 });
 
-describe('computeNetCreditsSaved — footer headline math', () => {
-  it('prices each class at its own rate: fresh+shaping@input, replay+compound+deferred@cache, delta@output', () => {
+describe('computeNetCreditsSaved — fallback headline math', () => {
+  it('prices each class at its own rate: fresh+shaping@input, compound+deferred@cache, delta@output', () => {
     const net = computeNetCreditsSaved(rates, {
-      fresh: 100_000, shaping: 50_000, compound: 400_000, replay: 600_000, outputDelta: 20_000, deferredDefs: 0,
+      fresh: 100_000, shaping: 50_000, compound: 400_000, outputDelta: 20_000, deferredDefs: 600_000,
     });
     // (150k*10 + 1M*1 - 20k*30)/1e6 = (1.5M + 1M - 0.6M)/1e6 = 1.9
     expect(net).toBeCloseTo(1.9, 9);
@@ -66,27 +66,27 @@ describe('computeNetCreditsSaved — footer headline math', () => {
 
   it('is negative when output cost exceeds savings (a costly workflow)', () => {
     const net = computeNetCreditsSaved(rates, {
-      fresh: 0, shaping: 0, compound: 0, replay: 0, outputDelta: 100_000, deferredDefs: 0,
+      fresh: 0, shaping: 0, compound: 0, outputDelta: 100_000, deferredDefs: 0,
     });
     expect(net).toBeCloseTo(-3, 9); // -100k*30/1e6
   });
 
   it('cache class never priced at the input rate (the anti-oversell guard)', () => {
-    const onlyCache = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 0, replay: 1_000_000, outputDelta: 0, deferredDefs: 0 });
-    const onlyFresh = computeNetCreditsSaved(rates, { fresh: 1_000_000, shaping: 0, compound: 0, replay: 0, outputDelta: 0, deferredDefs: 0 });
-    expect(onlyCache).toBeCloseTo(1, 9);   // 1M*1/1e6
-    expect(onlyFresh).toBeCloseTo(10, 9);  // 1M*10/1e6 — 10× cache, proving rate split
+    const onlyCache = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 1_000_000, outputDelta: 0, deferredDefs: 0 });
+    const onlyFresh = computeNetCreditsSaved(rates, { fresh: 1_000_000, shaping: 0, compound: 0, outputDelta: 0, deferredDefs: 0 });
+    expect(onlyCache).toBeCloseTo(1, 9);
+    expect(onlyFresh).toBeCloseTo(10, 9);
   });
 
-  it('accrued deferred defs price at the cache rate, same class as replay/compound (Slice C)', () => {
-    const onlyDeferred = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 0, replay: 0, outputDelta: 0, deferredDefs: 1_000_000 });
-    const onlyReplay = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 0, replay: 1_000_000, outputDelta: 0, deferredDefs: 0 });
-    expect(onlyDeferred).toBeCloseTo(1, 9); // 1M*cache(1)/1e6 — NOT the input rate (10)
-    expect(onlyDeferred).toBeCloseTo(onlyReplay, 9); // identical class
+  it('accrued deferred defs price at the cache rate, same class as compound (Slice C)', () => {
+    const onlyDeferred = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 0, outputDelta: 0, deferredDefs: 1_000_000 });
+    const onlyCompound = computeNetCreditsSaved(rates, { fresh: 0, shaping: 0, compound: 1_000_000, outputDelta: 0, deferredDefs: 0 });
+    expect(onlyDeferred).toBeCloseTo(1, 9);
+    expect(onlyDeferred).toBeCloseTo(onlyCompound, 9);
   });
 
   it('zero rates yield zero credits (Auto-like)', () => {
-    expect(computeNetCreditsSaved({ input: 0, cache: 0, output: 0 }, { fresh: 9e9, shaping: 9e9, compound: 9e9, replay: 9e9, outputDelta: 9e9, deferredDefs: 9e9 })).toBe(0);
+    expect(computeNetCreditsSaved({ input: 0, cache: 0, output: 0 }, { fresh: 9e9, shaping: 9e9, compound: 9e9, outputDelta: 9e9, deferredDefs: 9e9 })).toBe(0);
   });
 });
 

@@ -36,7 +36,6 @@ export interface SavedTokens {
   fresh: number;
   shaping: number;
   compound: number;
-  replay: number;
   outputDelta: number;
   /** Accrued omitted tool-definition estimate (spec-deferred-savings S9). Priced in
    *  the cache class: tool defs sit in the cacheable prefix, so deferring them saves
@@ -44,13 +43,14 @@ export interface SavedTokens {
   deferredDefs: number;
 }
 
-/** Net credits saved = input class (fresh + shaping) + cache class (replay +
- *  compound + deferred defs) − output class (script delta), all per-MTOK. May be
- *  negative. */
+/** Net credits saved = input class (fresh + shaping) + cache class (compound +
+ *  deferred defs) − output class (script delta), all per-MTOK. May be negative.
+ *  The window replay is excluded (spec-workflow-savings-model item 2). Fallback
+ *  only: current servers price savings per turn (savedCreditsPriced). */
 export function computeNetCreditsSaved(rates: Rates, t: SavedTokens): number {
   return (
     (t.fresh + t.shaping) * rates.input +
-    (t.replay + t.compound + t.deferredDefs) * rates.cache -
+    (t.compound + t.deferredDefs) * rates.cache -
     t.outputDelta * rates.output
   ) / 1_000_000;
 }

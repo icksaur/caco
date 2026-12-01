@@ -262,10 +262,21 @@ describe('context footer throughput rendering', () => {
     expect(tp.title).toContain('cache misses: 1 turn · 100,000 tok re-encoded (≈0.20cr)');
     expect(rateLimit.textContent).toBe('⚠2');
     expect(rateLimit.title).toContain('2 rate-limited calls');
-    expect(saved.textContent).toBe('↯≈0.68cr');
+    // Older server (no savedCreditsPriced): priced at the active model, replay excluded.
+    expect(saved.textContent).toBe(`↯≈${(0.075 + 0.6 - 0.2).toFixed(2)}cr`);
     expect(saved.title).toContain('8 virtual tool calls → 3 round trips saved');
     expect(saved.title).toContain('deferred defs (est): ~7,000 tok/turn omitted (2 tools · 1 unknown)');
-    expect(saved.title).toContain('550,000×0.5/1000000 + 300,000×2/1000000 − 20,000×10/1000000');
+    expect(saved.title).toContain('150,000×0.5/1000000 + 300,000×2/1000000 − 20,000×10/1000000');
+  });
+
+  it('shows the server-priced saving in credits, with replay only as an if-sequential line', () => {
+    setActiveThroughputModel(null);
+    updateThroughput(throughput({ savedCreditsPriced: 1.25, replayCreditsPriced: 0.2 }), 'throughput-session');
+    const saved = footer().querySelector('.context-saved') as HTMLElement;
+    expect(saved.textContent).toBe('↯≈1.25cr');
+    expect(saved.title).toContain('net saved: 1.25 cr (priced per turn at the model that ran it)');
+    expect(saved.title).toContain('if sequential (not in headline): +400,000 replay tok ≈ 0.20 cr');
+    expect(saved.title).not.toContain('rates unknown');
   });
 
   it('restores cached throughput, fetches fresh data for the active session, and clears missing sessions', async () => {

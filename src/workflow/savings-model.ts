@@ -30,8 +30,8 @@ export interface WorkflowSavingsBreakdown {
   roundTripsSaved: number;
   /** One-time output kept out of context entirely (input class). Net headline. */
   freshInputTokensSaved: number;
-  /** Window replay = roundTripsSaved * window (cache class). The dominant term:
-   *  each avoided round trip would have re-sent the whole context window. */
+  /** Window replay = roundTripsSaved * window (cache class). Optimistic "if
+   *  sequential" figure, not in the headline (spec-workflow-savings-model item 2). */
   cacheReplayTokensSaved: number;
   /** Signed: code tokens spent minus tool-call arg tokens avoided (output class). */
   netOutputTokensSpent: number;
@@ -47,10 +47,10 @@ function toTokens(bytes: number): number {
  * session-stateful, deferred accrual of freshInputTokensSaved) and credit/time
  * pricing live in session-throughput, not here.
  *
- * The net headline is the sum of: window-replay (roundTripsSaved * window, the
- * dominant cache-class term — each avoided round trip would have re-sent the whole
- * context window), one-time freshInputTokensSaved (input class) + later compounding
- * (cache class), minus netOutputTokensSpent (output class).
+ * The net headline is one-time freshInputTokensSaved (input class) + later
+ * compounding (cache class), minus netOutputTokensSpent (output class). The window
+ * replay (roundTripsSaved * window) is an optimistic "if sequential" figure shown
+ * apart from the headline: parallel tool calls could avoid most of it.
  */
 export function estimateWorkflowSavings(input: WorkflowSavingsInput): WorkflowSavingsBreakdown {
   const commandCount = Number.isFinite(input.commandCount) && input.commandCount > 0 ? Math.floor(input.commandCount) : 0;

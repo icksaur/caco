@@ -365,6 +365,11 @@ export interface ThroughputData {
   totalCreditsPriced?: number;
   /** Turns the server could not price. > 0 means totalCreditsPriced under-reports. */
   totalTurnsUnpriced?: number;
+  /** Net credits saved, priced by the server per turn at the model that ran it.
+   *  Excludes the optimistic window replay. Absent on older servers. */
+  savedCreditsPriced?: number;
+  /** "If sequential" window-replay credits, priced the same way. Display only. */
+  replayCreditsPriced?: number;
   /** Gross per-turn definition tokens currently omitted by dynamic deferral (spec
    *  -deferred-savings). An ESTIMATE of omitted known definitions, shown as a
    *  current-turn rate line in the tooltip. */
@@ -434,21 +439,21 @@ interface SavedPricing {
   rates: { input: number; cache: number; output: number } | null;
 }
 
-/** Price saved tokens by billing class (input for fresh + shaping; cache for
- *  window-replay + compounding + accrued deferral; output for the net code delta).
- *  Returns null rates/credits when the model's rates are unknown (e.g. Auto). */
+/** Net credits saved. Prefers the server figure, priced per turn at the model
+ *  that ran it (works under Auto). Falls back to pricing at the active model only
+ *  for an older server. Window replay is never in it (spec-workflow-savings-model). */
 function priceSaved(d: ThroughputData): SavedPricing {
   const rates = resolveModelRates(getAvailableModels(), activeModelId);
+  if (typeof d.savedCreditsPriced === 'number') return { netCredits: d.savedCreditsPriced, rates };
   if (!rates) return { netCredits: null, rates: null };
 
   const fresh = d.workflowSavedTokens ?? 0;
   const compound = d.workflowCacheCompoundSaved ?? 0;
-  const replay = d.workflowCacheReplaySaved ?? 0;
   const outputDelta = d.workflowOutputDelta ?? 0;
   const shaping = d.shapingSavedTokens ?? 0;
   const deferredDefs = d.deferredDefsTokensAccrued ?? 0;
 
-  const netCredits = computeNetCreditsSaved(rates, { fresh, shaping, compound, replay, outputDelta, deferredDefs });
+  const netCredits = computeNetCreditsSaved(rates, { fresh, shaping, compound, outputDelta, deferredDefs });
   return { netCredits, rates };
 }
 
@@ -596,10 +601,10 @@ function renderSaved(data: ThroughputData): void {
   const shaping = data.shapingSavedTokens ?? 0;
   const deferredAccrued = data.deferredDefsTokensAccrued ?? 0;
   const inputSaved = fresh + shaping;
-  const cacheSaved = replay + compound;
-  // Cache class priced in the headline = workflow cache savings + accrued deferral
-  // (both sit in the cacheable prefix). Slice C folds deferral into this class.
-  const cacheClass = cacheSaved + deferredAccrued;
+  // Cache class in the headline = compounding + accrued deferral (both sit in the
+  // cacheable prefix). The window replay is shown apart: it assumes the collapsed
+  // calls would have run sequentially, which parallel tool calls could avoid.
+  const cacheClass = compound + deferredAccrued;
   const totalTokens = inputSaved + cacheClass;
   const timeSavedMs = data.workflowTimeSavedMs ?? 0;
 
@@ -620,7 +625,7 @@ function renderSaved(data: ThroughputData): void {
   ];
   if (timeSavedMs > 0) lines.push(`~${fmtDuration(timeSavedMs)} round-trip time saved (accum)`);
   lines.push(
-    `cache saved (accum est): ${n(replay)} replay + ${n(compound)} lean = ${n(cacheSaved)} tok`,
+    `cache saved (accum est): lean ${n(compound)} tok`,
     `input saved (exact): shaping ${n(shaping)} + workflow ${n(fresh)} = ${n(inputSaved)} tok`,
     `output spent (script est): ${n(outputDelta)} tok`,
   );
@@ -641,7 +646,13 @@ function renderSaved(data: ThroughputData): void {
     lines.push(`deferred defs saved (accum est): ${n(deferredAccrued)} tok @ cache rate`);
   }
 
-  if (rates) {
+  if (typeof data.savedCreditsPriced === 'number') {
+    lines.push(`net saved: ${netCredits! < 0 ? '−' : ''}${fmtCr(netCredits!)} cr (priced per turn at the model that ran it)`);
+    if (replay > 0) {
+      const rc = data.replayCreditsPriced ?? 0;
+      lines.push(`if sequential (not in headline): +${n(replay)} replay tok ≈ ${fmtCr(rc)} cr`);
+    }
+  } else if (rates) {
     const PER = 1_000_000;
     const cacheCr = cacheClass * rates.cache / PER;
     const inputCr = inputSaved * rates.input / PER;

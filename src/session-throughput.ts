@@ -49,6 +49,20 @@ interface SessionThroughput {
   /** Turns whose model resolved to no rates. Non-zero means totalCreditsPriced is
    *  an under-report and the UI must say so rather than present it as complete. */
   totalTurnsUnpriced: number;
+  /** Session-lifetime NET credits saved, priced per turn at the model that ran it
+   *  (spec-workflow-savings-model): input class (workflow fresh + shaping) + cache
+   *  class (compounding + accrued deferred defs) − output class (workflow script
+   *  delta). Excludes the optimistic window replay. May be negative. */
+  savedCreditsPriced: number;
+  /** Session-lifetime credits of the optimistic "if sequential" window replay,
+   *  priced the same way. Display only, never in the headline. */
+  replayCreditsPriced: number;
+  /** Saved tokens recorded since the last priced turn, by billing class. Priced
+   *  at the next turn whose model resolves; a turn without rates leaves them here. */
+  pendingSavedInput: number;
+  pendingSavedCache: number;
+  pendingSavedOutput: number;
+  pendingSavedReplay: number;
   rateLimitCount: number;
   lastRateLimitAt?: string;
   /** Session-lifetime estimate of context tokens saved by caco_run_workflow runs. */
@@ -201,6 +215,12 @@ function blank(): SessionThroughput {
     lastCacheReadTokens: 0,
     totalCreditsPriced: 0,
     totalTurnsUnpriced: 0,
+    savedCreditsPriced: 0,
+    replayCreditsPriced: 0,
+    pendingSavedInput: 0,
+    pendingSavedCache: 0,
+    pendingSavedOutput: 0,
+    pendingSavedReplay: 0,
     rateLimitCount: 0,
     workflowSavedTokens: 0,
     workflowRuns: 0,
@@ -294,7 +314,10 @@ export function recordUsage(
   // first downstream turn still "uses up" the deferral so compounding begins on the
   // first WARM turn thereafter.
   entry.lastInputTokens = input;
-  if (cache > 0) entry.workflowCacheCompoundSaved += entry.avoidedContextTokens;
+  if (cache > 0) {
+    entry.workflowCacheCompoundSaved += entry.avoidedContextTokens;
+    entry.pendingSavedCache += entry.avoidedContextTokens;
+  }
   if (entry.pendingAvoidedContext > 0) {
     entry.avoidedContextTokens += entry.pendingAvoidedContext;
     entry.pendingAvoidedContext = 0;
@@ -305,7 +328,23 @@ export function recordUsage(
   // post-turn live excluded set (a tool revealed mid-turn has already left it and is
   // correctly not counted this turn) — an accepted one-turn approximation.
   const deferred = deferredDefsProvider?.(sessionId);
-  if (deferred) entry.deferredDefsTokensAccrued += deferred.deferredDefsTokens;
+  if (deferred) {
+    entry.deferredDefsTokensAccrued += deferred.deferredDefsTokens;
+    entry.pendingSavedCache += deferred.deferredDefsTokens;
+  }
+  // Price every saving recorded since the last priced turn at THIS turn's model,
+  // the same way spend is priced above. A workflow or shaped output lands inside
+  // a turn whose usage event follows it, so this is the model that did the work.
+  if (rates) {
+    entry.savedCreditsPriced += (entry.pendingSavedInput * rates.input
+      + entry.pendingSavedCache * rates.cache
+      - entry.pendingSavedOutput * rates.output) / 1_000_000;
+    entry.replayCreditsPriced += entry.pendingSavedReplay * rates.cache / 1_000_000;
+    entry.pendingSavedInput = 0;
+    entry.pendingSavedCache = 0;
+    entry.pendingSavedOutput = 0;
+    entry.pendingSavedReplay = 0;
+  }
   // Cache-miss slice: this turn read explicitly zero cache, so `fresh === input` was
   // billed at the full input rate. Accrue the miss (spec-footer-cache-miss); a subset
   // of totalIn since `fresh` was already added to it above.
@@ -431,6 +470,9 @@ export function recordWorkflowSavingsV2(
   entry.requestRoundTripsSaved += safeInt(breakdown.roundTripsSaved);
   entry.workflowCacheReplaySaved += safeInt(breakdown.cacheReplayTokensSaved);
   entry.workflowOutputDelta += Math.trunc(breakdown.netOutputTokensSpent) || 0;
+  entry.pendingSavedInput += fresh;
+  entry.pendingSavedOutput += Math.trunc(breakdown.netOutputTokensSpent) || 0;
+  entry.pendingSavedReplay += safeInt(breakdown.cacheReplayTokensSaved);
   entry.workflowRuns += 1;
   entry.updatedAt = now();
 }
@@ -463,6 +505,7 @@ export function recordShapingSavings(sessionId: string, savedTokens: number): vo
   if (tokens <= 0) return;
   const entry = getOrCreate(sessionId);
   entry.shapingSavedTokens += tokens;
+  entry.pendingSavedInput += tokens;
   entry.shapingShapeCount += 1;
   entry.updatedAt = now();
 }

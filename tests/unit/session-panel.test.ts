@@ -84,7 +84,6 @@ function cannedSessions(): SessionData[] {
       name: 'Busy worker',
       folder: 'work',
       isBusy: true,
-      hasIcon: true,
       updatedAt: '2026-07-11T13:00:00.000Z'
     },
     {
@@ -282,7 +281,6 @@ describe('session-panel rendering', () => {
     const busy = document.querySelector<HTMLElement>('.session-item[data-session-id="work-busy"]');
     expect(busy?.classList.contains('busy')).toBe(true);
     expect(busy?.querySelector('.session-indicator')?.classList.contains('busy')).toBe(true);
-    expect(busy?.querySelector<HTMLImageElement>('.session-icon')?.src).toContain('/api/sessions/work-busy/icon');
 
     const folders = [...document.querySelectorAll<HTMLElement>('.folder-header')];
     expect(folders.map(folder => folder.dataset.folder)).toEqual(['alpha', 'work']);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, cpSync, rmSync, mkdtempSync, createWriteStream }
 import { join } from 'path';
 import { homedir, tmpdir } from 'os';
 import type { CreateConfig, ResumeConfig, ResumeResult, SdkSystemMessage, SessionEvent, ToolFactory } from './types.js';
-import { ensureSessionMeta, getSessionMeta, updateSessionMeta, readSessionMeta, getSessionIconPath, setSessionOrder, hasValidText, type SessionKind } from './storage.js';
+import { ensureSessionMeta, getSessionMeta, updateSessionMeta, readSessionMeta, setSessionOrder, hasValidText, type SessionKind } from './storage.js';
 import { getCurrentIntent, forgetIntent } from './intent-runtime.js';
 import { getSessionDir } from './storage-paths.js';
 import { cancelCardPersist } from './file-edits-store.js';
@@ -360,7 +360,6 @@ interface SessionListItem {
   isUnobserved: boolean;
   currentIntent: string | null;
   contextFiles: string[] | null;
-  hasIcon: boolean;
   scheduleSlug: string | null;
   scheduleNextRun: string | null;
   /** When a staged session becomes archivable (epoch ms), or null when not staged
@@ -1941,7 +1940,6 @@ export class SessionManager {
       const kind: SessionKind = meta?.kind ?? 'interactive';
       const scheduleSlug = null;
       const scheduleNextRun = null;
-      const hasIcon = getSessionIconPath(sessionId) !== null;
 
       // Title ladder (spec-auto-name-sessions). `summary` is projected iff the
       // workspace summary is a real string; likewise `autoName`. The
@@ -1971,7 +1969,6 @@ export class SessionManager {
         isUnobserved,
         currentIntent,
         contextFiles,
-        hasIcon,
         scheduleSlug,
         scheduleNextRun,
         folder: meta?.folder,

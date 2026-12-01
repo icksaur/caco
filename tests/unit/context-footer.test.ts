@@ -147,7 +147,7 @@ describe('context footer status rendering', () => {
     expect(footer().classList.contains('has-context')).toBe(true);
   });
 
-  it('renders active session icon, name, git link, cwd files link, owner, and model tooltip effort', () => {
+  it('renders active session name, git link, cwd files link, owner, and model tooltip effort', () => {
     setActiveThroughputModel('model-1');
     setActiveReasoningEffort('high');
 
@@ -158,16 +158,13 @@ describe('context footer status rendering', () => {
       gitBranch: 'feature/<safe>',
       sessionName: 'Build <tests>',
       sessionId: 'session a/b',
-      hasIcon: true,
     });
 
-    const icon = footer().querySelector<HTMLImageElement>('.context-icon');
     const name = footer().querySelector('.context-session-name');
     const model = footer().querySelector('.context-model span') as HTMLElement;
     const links = [...footer().querySelectorAll<HTMLAnchorElement>('.footer-applet-link')];
 
     expect(isFooterOwner('session a/b')).toBe(true);
-    expect(icon?.src).toContain('/api/sessions/session%20a%2Fb/icon');
     expect(name?.innerHTML).toBe('Build &lt;tests&gt;');
     expect(model.title).toBe('Claude Test · 400K context window · High effort');
     expect(links).toHaveLength(2);

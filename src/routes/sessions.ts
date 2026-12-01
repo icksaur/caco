@@ -11,13 +11,13 @@
 
 import { Router, Request, Response } from 'express';
 import express from 'express';
-import { existsSync, statSync, createReadStream, readFileSync } from 'fs';
+import { existsSync, statSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { sessionManager, ForkRefusedError } from '../session-manager.js';
 import { sessionState } from '../session-state.js';
 import { getScheduleForSession } from '../schedule-store.js';
-import { getSessionMeta, setSessionMeta, updateSessionMeta, getSessionIconPath, getSessionData, setSessionData, listSessionData, isValidDataName, getPeers, mergePeers, addPeer, removePeer, getSessionOrder, type CacoPeer, type SessionKind } from '../storage.js';
+import { getSessionMeta, setSessionMeta, updateSessionMeta, getSessionData, setSessionData, listSessionData, isValidDataName, getPeers, mergePeers, addPeer, removePeer, getSessionOrder, type CacoPeer, type SessionKind } from '../storage.js';
 import { getCurrentIntent } from '../intent-runtime.js';
 import { readSessionWorkspace, searchSessionEvents, getEventVersion } from '../sdk-session-store.js';
 import { rotateSessionHistory } from '../session-history-rotation.js';
@@ -365,7 +365,6 @@ router.post('/sessions/:sessionId/resume', async (req: Request, res: Response) =
       name: meta?.name || null,
       kind: meta?.kind || 'interactive',
       currentIntent: getCurrentIntent(result.sessionId, meta ?? undefined) || null,
-      hasIcon: getSessionIconPath(result.sessionId) !== null,
       cwdFallback: result.usedFallbackCwd,
       repairMessage: result.repairMessage || null,
       responseOptions: meta?.responseOptions || null,
@@ -1107,23 +1106,6 @@ router.delete('/sessions/:sessionId/draft', (req: Request, res: Response) => {
   const result = deleteSessionDraft(sessionId);
   if (result === 'missing-session') { res.status(404).end(); return; }
   res.status(204).end();
-});
-
-/**
- * GET /api/sessions/:sessionId/icon
- * Serve session icon (icon.gif preferred, falls back to icon.png)
- */
-router.get('/sessions/:sessionId/icon', (req: Request, res: Response) => {
-  const sessionId = req.params.sessionId as string;
-  const iconPath = getSessionIconPath(sessionId);
-  if (!iconPath) {
-    res.status(404).end();
-    return;
-  }
-  const ext = iconPath.endsWith('.gif') ? 'image/gif' : 'image/png';
-  res.setHeader('Content-Type', ext);
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  createReadStream(iconPath).pipe(res);
 });
 
 /**

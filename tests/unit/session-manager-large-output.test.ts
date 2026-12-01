@@ -43,7 +43,6 @@ const storage = vi.hoisted(() => {
       meta.set(sessionId, value);
       return true;
     }),
-    getSessionIconPath: vi.fn(() => null),
     setSessionOrder: vi.fn(),
   };
 });

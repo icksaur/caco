@@ -2,7 +2,7 @@
  * Session panel management
  */
 
-import { withBase, storageKey } from './base-path.js';
+import { storageKey } from './base-path.js';
 import { debug } from './debug.js';
 import type { SessionsResponse, SessionData } from './types.js';
 import { formatAge, formatStatusParts, fuzzyScore } from './ui-utils.js';
@@ -817,14 +817,6 @@ function createSessionItem(session: SessionData, activeSessionId?: string): HTML
     indicator.classList.add('unobserved');
   }
   row1.appendChild(indicator);
-  
-  if (session.hasIcon) {
-    const icon = document.createElement('img');
-    icon.className = 'session-icon';
-    icon.src = withBase(`/api/sessions/${session.sessionId}/icon`);
-    icon.alt = '';
-    row1.appendChild(icon);
-  }
   
   // Title ladder (spec-auto-name-sessions): name → workspace.summary →
   // autoName → "No summary". `displayTitleFor` picks the winning candidate;

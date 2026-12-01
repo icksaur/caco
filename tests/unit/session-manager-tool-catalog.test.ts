@@ -15,7 +15,7 @@ vi.mock('fs', () => ({ readFileSync: vi.fn(() => { throw new Error('none'); }), 
 vi.mock('@github/copilot-sdk', () => sdk);
 vi.mock('../../src/storage.js', () => ({
   ensureSessionMeta: vi.fn(), getSessionMeta: vi.fn(() => undefined), setSessionMeta: vi.fn(),
-  updateSessionMeta: vi.fn(() => true), getSessionIconPath: vi.fn(() => null), setSessionOrder: vi.fn(),
+  updateSessionMeta: vi.fn(() => true), setSessionOrder: vi.fn(),
 }));
 vi.mock('../../src/session-runtime.js', () => ({ disposeSessionRuntime: vi.fn() }));
 vi.mock('../../src/event-bus.js', () => ({ broadcastEvent: vi.fn(), broadcastGlobalEvent: vi.fn() }));

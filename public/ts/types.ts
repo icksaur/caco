@@ -55,7 +55,6 @@ export interface SessionData {
   isUnobserved?: boolean;
   currentIntent?: string;
   contextFiles?: string[];
-  hasIcon?: boolean;
   scheduleSlug?: string;
   scheduleNextRun?: string;
   folder?: string;

@@ -170,7 +170,6 @@ interface SessionStatusParams {
   hasGit?: boolean;
   sessionName?: string;
   sessionId: string;
-  hasIcon?: boolean;
   gitBranch?: string | null;
 }
 
@@ -178,19 +177,16 @@ interface SessionStatusParams {
  * Render status for an active session (full metadata).
  */
 export function renderSessionStatus(params: SessionStatusParams): void {
-  const { modelName, cwd, hasGit = false, sessionName, sessionId, hasIcon, gitBranch } = params;
+  const { modelName, cwd, hasGit = false, sessionName, sessionId, gitBranch } = params;
   ownerSessionId = sessionId;
 
   const footer = regions.footer.el;
   const { model, dirName, fullCwd } = formatStatusParts(modelName, cwd);
 
-  // Row 1 right: gif icon + session name.
+  // Row 1 right: session name.
   const sessionEl = footer.querySelector('.context-session') as HTMLElement | null;
   if (sessionEl) {
     const sParts: string[] = [];
-    if (hasIcon && sessionId) {
-      sParts.push(`<img class="context-icon" src="${withBase(`/api/sessions/${encodeURIComponent(sessionId)}/icon`)}" alt="">`);
-    }
     if (sessionName) sParts.push(`<span class="context-session-name">${escapeHtml(sessionName)}</span>`);
     sessionEl.innerHTML = sParts.join(' ');
   }

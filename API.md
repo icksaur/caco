@@ -24,7 +24,6 @@ All session endpoints accept `X-Client-ID` header for multi-client isolation.
 - `POST /api/sessions/:id/stage-archive` - Stage a session for archival (soft; reaper archives it later)
 - `GET /api/sessions/:id/state` - Get session state (for agent-to-agent polling, local and from peers)
 - `GET /api/sessions/:id/throughput` - Get session token throughput (input/output tokens + 429 count)
-- `GET /api/sessions/:id/icon` - Serve session icon (icon.gif preferred, falls back to icon.png). Returns 404 if no icon exists.
 - `POST /api/sessions/:id/messages` - Send message to session
 - `POST /api/sessions/:id/cancel` - Cancel current streaming
 - `GET /api/sessions/:id/export` - Export session as .tar.gz archive

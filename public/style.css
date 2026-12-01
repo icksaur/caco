@@ -1326,13 +1326,6 @@ main {
   border-radius: 50%;
 }
 
-.session-icon {
-  flex-shrink: 0;
-  height: 14px;
-  width: 14px;
-  margin-right: 2px;
-}
-
 /* Loading state - override any leaky applet .loading styles */
 .session-item.loading {
   text-align: inherit;
@@ -2599,13 +2592,6 @@ main {
 .context-footer .context-model {
   opacity: 0.7;
   flex-shrink: 0;
-}
-
-
-.context-footer .context-icon {
-  height: 1em;
-  width: 1em;
-  vertical-align: middle;
 }
 
 

@@ -55,10 +55,10 @@ class ChatViewController {
   private sessionPrompts = new Map<string, string>();
   /** Last full session-status params, captured in showChat. Lets
    *  applyCwdChange re-render the session footer with a new cwd/git
-   *  without losing session identity (name, icon, model). */
+   *  without losing session identity (name, model). */
   private lastStatusParams: {
     modelId?: string; hasGit: boolean; name?: string;
-    sessionId: string; hasIcon?: boolean; gitBranch?: string | null;
+    sessionId: string; gitBranch?: string | null;
   } | null = null;
 
   /** Per-view form controllers, bound after construction via
@@ -195,7 +195,7 @@ class ChatViewController {
       flight.span('showChat');
       setActiveContextBudget(data.contextBudgetTokens ?? null);
       setActiveReasoningEffort(data.reasoningEffort ?? null);
-      this.showChat(sessionId, data.cwd || getCurrentCwd(), data.model, data.hasGit, data.name, data.hasIcon, data.kind, data.currentIntent, data.gitBranch, data.throughput);
+      this.showChat(sessionId, data.cwd || getCurrentCwd(), data.model, data.hasGit, data.name, data.kind, data.currentIntent, data.gitBranch, data.throughput);
       setResponseOptions(data.responseOptions?.length ? data.responseOptions : []);
       flight.end('showChat');
 
@@ -230,7 +230,7 @@ class ChatViewController {
    */
   private async resumeAndLoad(sessionId: string, token: number, flight?: ReturnType<typeof perfFlight>): Promise<{
     cwd?: string; model?: string; cwdFallback?: string; hasGit?: boolean;
-    name?: string; sessionId?: string; hasIcon?: boolean; kind?: string;
+    name?: string; sessionId?: string; kind?: string;
     currentIntent?: string; gitBranch?: string | null; responseOptions?: string[];
     activeApplet?: string | null; appletParams?: Record<string, string> | null;
     appletPanelVisible?: boolean; contextBudgetTokens?: number | null; reasoningEffort?: string | null;
@@ -260,7 +260,6 @@ class ChatViewController {
       name?: string;
       hasGit?: boolean;
       gitBranch?: string | null;
-      hasIcon?: boolean;
       cwdFallback?: string;
       repairMessage?: string;
       responseOptions?: string[];
@@ -350,12 +349,12 @@ class ChatViewController {
   /**
    * Transition to chatting view after successful load.
    */
-  private showChat(sessionId: string, cwd: string, model?: string, hasGit = false, name?: string, hasIcon?: boolean, kind?: string, currentIntent?: string, gitBranch?: string | null, throughput?: ThroughputData): void {
+  private showChat(sessionId: string, cwd: string, model?: string, hasGit = false, name?: string, kind?: string, currentIntent?: string, gitBranch?: string | null, throughput?: ThroughputData): void {
     if (this.chattingForm) {
       this.activeForm = this.chattingForm;
       this.chattingForm.bind(sessionId);
     }
-    this.updateStatus(cwd, model, hasGit, name, sessionId, hasIcon, gitBranch);
+    this.updateStatus(cwd, model, hasGit, name, sessionId, gitBranch);
     restoreContextUsage(sessionId);
     seedThroughput(sessionId, throughput);
     notifySessionActivated({ sessionId, cwd, info: { sessionId, cwd, name, kind, model, currentIntent } });
@@ -415,15 +414,15 @@ class ChatViewController {
    * Update the footer status bar with model name and CWD.
    * Resolves model ID to friendly name from available models.
    */
-  updateStatus(cwd: string, modelId?: string, hasGit = false, name?: string, sessionId?: string, hasIcon?: boolean, gitBranch?: string | null): void {
+  updateStatus(cwd: string, modelId?: string, hasGit = false, name?: string, sessionId?: string, gitBranch?: string | null): void {
     const id = modelId || getSelectedModel();
     const models = getAvailableModels();
     const model = models.find(m => m.id === id);
     const modelName = model?.name || id?.split('/').pop() || '';
     setActiveThroughputModel(id || null);
     if (sessionId) {
-      this.lastStatusParams = { modelId: id, hasGit, name, sessionId, hasIcon, gitBranch };
-      renderSessionStatus({ modelName, cwd, hasGit, sessionName: name, sessionId, hasIcon, gitBranch });
+      this.lastStatusParams = { modelId: id, hasGit, name, sessionId, gitBranch };
+      renderSessionStatus({ modelName, cwd, hasGit, sessionName: name, sessionId, gitBranch });
     } else {
       renderNewChatStatus(modelName, cwd);
     }
@@ -431,14 +430,14 @@ class ChatViewController {
 
   /**
    * Re-render the session footer after a cwd change (e.g. /session-cwd).
-   * Reuses the cached session identity (name, icon, model) and applies the
+   * Reuses the cached session identity (name, model) and applies the
    * new cwd + recomputed git info. No-op if the footer isn't showing a
    * session or the change is for a different session.
    */
   applyCwdChange(sessionId: string, cwd: string, hasGit: boolean, gitBranch: string | null): void {
     if (!isFooterOwner(sessionId) || !this.lastStatusParams) return;
     const p = this.lastStatusParams;
-    this.updateStatus(cwd, p.modelId, hasGit, p.name, sessionId, p.hasIcon, gitBranch);
+    this.updateStatus(cwd, p.modelId, hasGit, p.name, sessionId, gitBranch);
   }
 
   /**

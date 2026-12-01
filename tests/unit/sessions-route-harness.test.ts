@@ -46,7 +46,6 @@ type MutableTestState = {
   setDataReserved: Set<string>;
   updateMetaResult: boolean;
   archiveReject?: Error;
-  iconPath: string | null;
 };
 
 const knownId = 'known';
@@ -65,7 +64,6 @@ const state: MutableTestState = {
   activeIds: new Set(),
   setDataReserved: new Set(),
   updateMetaResult: true,
-  iconPath: null,
 };
 
 const resetState = () => {
@@ -96,7 +94,6 @@ const resetState = () => {
   state.setDataReserved = new Set(['reserved']);
   state.updateMetaResult = true;
   state.archiveReject = undefined;
-  state.iconPath = null;
 };
 
 resetState();
@@ -129,7 +126,6 @@ const updateSessionMeta = vi.fn((id: string, updater: (meta: SessionMeta) => voi
   state.metaById.set(id, meta);
   return true;
 });
-const getSessionIconPath = vi.fn(() => state.iconPath);
 const listSessionData = vi.fn((id: string) => Array.from(state.dataBySession.get(id)?.keys() ?? []));
 const isValidDataName = vi.fn((name: string) => /^[a-z0-9_-]+$/i.test(name));
 const getSessionData = vi.fn((id: string, name: string) => state.dataBySession.get(id)?.get(name) ?? null);
@@ -263,7 +259,6 @@ vi.mock('../../src/storage.js', () => ({
   getSessionMeta,
   setSessionMeta,
   updateSessionMeta,
-  getSessionIconPath,
   getSessionData,
   setSessionData,
   listSessionData,
@@ -510,15 +505,6 @@ describe('sessions route harness', () => {
     expect((await deleteRequest('/sessions/known/draft')).status).toBe(204);
     expect(state.drafts.has(knownId)).toBe(false);
     expect((await deleteRequest('/sessions/missing/draft')).status).toBe(404);
-  });
-
-  it('404s a missing icon and streams an existing icon path', async () => {
-    expect((await request('/sessions/known/icon')).status).toBe(404);
-    state.iconPath = 'package.json';
-    const res = await request('/sessions/known/icon');
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('image/png');
-    expect(await res.text()).toContain('"name": "caco"');
   });
 
   it('patches metadata and rejects missing sessions, invalid folders, busy model changes, and bad budgets', async () => {

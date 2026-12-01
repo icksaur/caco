@@ -454,10 +454,10 @@ describe('ChatViewController', () => {
     });
 
     it('calls renderSessionStatus with sessionId', () => {
-      cvc.updateStatus('/path', 'claude-sonnet-4', true, 'My Session', 'sess-123', false, 'main');
+      cvc.updateStatus('/path', 'claude-sonnet-4', true, 'My Session', 'sess-123', 'main');
       expect(renderSessionStatus).toHaveBeenCalledWith({
         modelName: 'Claude Sonnet 4', cwd: '/path', hasGit: true,
-        sessionName: 'My Session', sessionId: 'sess-123', hasIcon: false, gitBranch: 'main'
+        sessionName: 'My Session', sessionId: 'sess-123', gitBranch: 'main'
       });
     });
   });

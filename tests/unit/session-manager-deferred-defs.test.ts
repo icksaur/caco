@@ -19,7 +19,7 @@ const sdk = vi.hoisted(() => {
 });
 const storage = vi.hoisted(() => ({
   ensureSessionMeta: vi.fn(), getSessionMeta: vi.fn(() => undefined), readSessionMeta: vi.fn(() => undefined),
-  setSessionMeta: vi.fn(), updateSessionMeta: vi.fn(() => true), getSessionIconPath: vi.fn(() => null), setSessionOrder: vi.fn(),
+  setSessionMeta: vi.fn(), updateSessionMeta: vi.fn(() => true), setSessionOrder: vi.fn(),
 }));
 const sizeStore = vi.hoisted(() => ({ sizes: new Map<string, number>() }));
 

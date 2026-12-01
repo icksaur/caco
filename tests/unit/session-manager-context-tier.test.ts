@@ -32,7 +32,6 @@ vi.mock('../../src/storage.js', () => ({
   setSessionMeta: vi.fn(),
   updateSessionMeta: vi.fn(() => true),
   readSessionMeta: vi.fn(() => ({ ok: true, value: { name: '' } })),
-  getSessionIconPath: vi.fn(() => null),
   setSessionOrder: vi.fn(),
 }));
 vi.mock('../../src/session-runtime.js', () => ({ disposeSessionRuntime: vi.fn() }));

@@ -38,7 +38,6 @@ const storage = vi.hoisted(() => ({
   getSessionMeta: vi.fn(() => undefined),
   setSessionMeta: vi.fn(),
   updateSessionMeta: vi.fn(() => true),
-  getSessionIconPath: vi.fn(() => null),
   setSessionOrder: vi.fn(),
 }));
 

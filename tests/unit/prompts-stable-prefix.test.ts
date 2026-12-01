@@ -1,25 +1,21 @@
 import { describe, it, expect, vi } from 'vitest';
 
-// Memory is host-wide; stub it empty so the ordering assertions are about the template,
-// not the tester's real ~/.caco/memory.json.
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: () => '\n\n## User Memory\n- **k**: v' }));
 vi.mock('../../src/applet-store.js', () => ({ listApplets: async () => [] }));
 
 import { buildSystemMessage, resolveSystemMessage } from '../../src/prompts.js';
 
 describe('system prompt — stable-prefix ordering (spec-prompt-stable-prefix)', () => {
-  it('places the per-session cwd LAST, after the memory block and the guidelines body', async () => {
+  it('places the per-session cwd LAST, after the guidelines body', async () => {
     const msg = await buildSystemMessage();
     const resolved = resolveSystemMessage(msg, '/workspace/proj');
     const c = resolved.content;
     // cwd replaced exactly once, and only in the trailing Session Context block.
     expect(c.match(/\/workspace\/proj/g)?.length).toBe(1);
     expect(c).toContain('## Session Context');
-    // The cwd must come AFTER the memory block and the Behavior Guidelines body, so
+    // The cwd must come AFTER the Behavior Guidelines body, so
     // per-session content never precedes the stable, cross-session-shareable prefix.
-    expect(c.indexOf('## User Memory')).toBeLessThan(c.indexOf('## Session Context'));
     expect(c.indexOf('## Behavior Guidelines')).toBeLessThan(c.indexOf('## Session Context'));
-    expect(c.indexOf('/workspace/proj')).toBeGreaterThan(c.indexOf('## User Memory'));
+    expect(c.indexOf('/workspace/proj')).toBeGreaterThan(c.indexOf('## Behavior Guidelines'));
     // cwd is LITERALLY LAST: the message ends with the Session Context cwd line, so no
     // stable content trails the per-session token (which would reintroduce the bust).
     expect(c.endsWith('## Session Context\n- **Current directory**: /workspace/proj (but not limited to this)')).toBe(true);

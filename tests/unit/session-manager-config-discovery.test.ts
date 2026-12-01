@@ -66,7 +66,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 
 type Manager = { create: (cwd: string, opts: { model: string; toolFactory: () => unknown[] }) => Promise<string> };
 

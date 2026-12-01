@@ -502,13 +502,6 @@ Git-backed edit tracking for the Files applet — surfaces the session cwd's dir
 - `PUT /api/sessions/:id/file-edits/cards` - Persist the card list. Body: `{ schemaVersion: 1|2, cards: Array<{ relativePath, collapsed?, defaultViewerType?, activeViewerType? }>, dismissed: string[] }`. Server sets `updatedAt`. Returns `{ ok: true }` or 400 on a shape/version error.
 - `POST /api/sessions/:id/file-edits/cards` - Identical to the PUT handler; a `navigator.sendBeacon` alias (beacons are POST-only) for the best-effort `beforeunload` flush.
 
-## Memory
-
-The HTTP surface for the Memories applet, over the shared store in `memory-tool.ts` (the tool and these routes are one implementation). See `docs/spec-memory.md`.
-
-- `GET /api/memory` - The full store: `{ entries, count, capacity }`.
-- `DELETE /api/memory/:key` - Delete one entry. `key` must be a slug (lowercase letters, numbers, hyphens) else 400. A missing key is a successful no-op. Returns `{ ok: true, deleted?|notFound?, entries, count, capacity }` so the applet can re-render from the response.
-
 ## Saved Applets
 
 - `GET /api/applets` - List all saved applets

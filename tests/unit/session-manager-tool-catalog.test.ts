@@ -24,7 +24,6 @@ vi.mock('../../src/sdk-session-store.js', () => ({ readSessionWorkspace: vi.fn((
 vi.mock('../../src/mcp-config-loader.js', () => ({ loadMcpServers: vi.fn(async () => ({})) }));
 vi.mock('../../src/provider-registry.js', () => ({ hasProviders: vi.fn(() => false), listByokModels: vi.fn(() => []), resolveModel: vi.fn((m: string) => ({ sdkModel: m, cacoId: m })) }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 
 import { _resetRegistryForTest } from '../../src/tool-key-registry.js';
 

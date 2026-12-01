@@ -170,7 +170,6 @@ vi.mock('../../src/sdk-session-store.js', () => sdkStore);
 vi.mock('../../src/mcp-config-loader.js', () => ({ loadMcpServers: vi.fn(async () => ({ github: { type: 'stdio' } })) }));
 vi.mock('../../src/provider-registry.js', () => providerRegistry);
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => 'remember this') }));
 vi.mock('../../src/dispatch-state.js', () => ({ dispatchState: dispatch.dispatchState }));
 vi.mock('../../src/session-history-rotation.js', () => rotation);
 vi.mock('../../src/session-auto-repair.js', () => repair);

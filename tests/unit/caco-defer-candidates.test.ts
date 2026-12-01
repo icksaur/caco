@@ -40,7 +40,6 @@ vi.mock('../../src/tool-usage-store.js', async (orig) => {
   };
 });
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 
 interface CatalogEntry {
   name: string; description: string; hardDisabled: boolean;
@@ -72,7 +71,7 @@ describe('Caco auto-defer candidate enumeration', () => {
   it('defers every built-in except the protected four', async () => {
     const catalog = [
       entry('caco_herd'), entry('caco_herd_state'), entry('create_caco_session'),
-      entry('restart_server'), entry('get_session_state'), entry('caco_memory'),
+      entry('restart_server'), entry('get_session_state'),
       entry('index'), entry('caco_session_delegate'),
       entry('caco_enable_tools'), entry('caco_run_workflow'),
       entry('retrieve_output'), entry('caco_docs'),
@@ -81,7 +80,7 @@ describe('Caco auto-defer candidate enumeration', () => {
     const got = await candidatesFor(catalog);
 
     expect(got.sort()).toEqual([
-      'caco_herd', 'caco_herd_state', 'caco_memory', 'caco_session_delegate',
+      'caco_herd', 'caco_herd_state', 'caco_session_delegate',
       'create_caco_session', 'get_session_state', 'index', 'restart_server',
     ].sort());
   });

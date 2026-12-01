@@ -73,7 +73,7 @@ describe('isDeferEligibleCacoTool', () => {
 
   it('every other Caco tool is eligible by default, including ones never listed anywhere', () => {
     for (const name of ['caco_herd', 'caco_herd_state', 'create_caco_session', 'restart_server',
-      'get_session_state', 'caco_memory', 'index', 'caco_session_delegate', 'a_tool_shipped_tomorrow']) {
+      'get_session_state', 'index', 'caco_session_delegate', 'a_tool_shipped_tomorrow']) {
       expect(isDeferEligibleCacoTool(name)).toBe(true);
     }
   });

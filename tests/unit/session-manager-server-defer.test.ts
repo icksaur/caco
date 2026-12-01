@@ -58,7 +58,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 
 // The github server owns two model-facing keys; linear owns one.
 vi.mock('../../src/tool-key-registry.js', () => ({

@@ -44,14 +44,9 @@ The two paths are distinguishable so the model sees which case it hit and can dr
 
 Unconditional. The write-once latch is idempotent, so nudging even after latch costs one small tool call. Conditional-on-`autoName` nudging would require dynamic prompt build per session, which breaks the stable-prefix cache.
 
-### Customization via user memory
+### Customization
 
-`memory-tool` writes `~/.caco/memory.json`, formatted into the prompt via `formatMemoryForPrompt()`. Users add keys like:
-
-- `intent-style: "prefix with a domain emoji: 📧 email, 📊 planning, 🐛 bug"`
-- `intent-language: "always in Japanese"`
-
-These land in the User Memory section of the prompt. The model reads them and applies to the `report_intent` argument — no code changes required.
+Users who want a title style (for example "prefix with a domain emoji") put it in their own instructions file (`copilot-instructions.md` or `AGENTS.md`). The model applies it to the `report_intent` argument. No code changes are required.
 
 ### Registration
 

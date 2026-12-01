@@ -39,22 +39,11 @@ describe('shouldUseForkReplaceSystemMessage — fork cache gate', () => {
 
 describe('resolveResumeSystemMessage — the exact object _doResume sends to resumeSession', () => {
   it('forked child (useForkReplace) → mode:replace with the parent-identical content', () => {
-    expect(resolveResumeSystemMessage({ useForkReplace: true, replaceContent: 'PARENT-SYS', memoryContent: 'mem' }))
+    expect(resolveResumeSystemMessage({ useForkReplace: true, replaceContent: 'PARENT-SYS' }))
       .toEqual({ mode: 'replace', content: 'PARENT-SYS' });
   });
 
-  it('normal resume with memory → mode:append memory (unchanged historical behaviour)', () => {
-    expect(resolveResumeSystemMessage({ useForkReplace: false, replaceContent: '', memoryContent: '## User Memory\n- k: v' }))
-      .toEqual({ mode: 'append', content: '## User Memory\n- k: v' });
-  });
-
-  it('normal resume with no memory → undefined (no systemMessage sent)', () => {
-    expect(resolveResumeSystemMessage({ useForkReplace: false, replaceContent: '', memoryContent: '' }))
-      .toBeUndefined();
-  });
-
-  it('fork-replace takes precedence over memory (memory is inside the rebuilt replace content)', () => {
-    expect(resolveResumeSystemMessage({ useForkReplace: true, replaceContent: 'PARENT-SYS', memoryContent: 'mem' })!.mode)
-      .toBe('replace');
+  it('normal resume → undefined (no systemMessage sent)', () => {
+    expect(resolveResumeSystemMessage({ useForkReplace: false, replaceContent: '' })).toBeUndefined();
   });
 });

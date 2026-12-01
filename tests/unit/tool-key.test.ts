@@ -9,7 +9,7 @@ describe('key producers — a ToolKey IS the excludedTools string', () => {
     expect(builtinKey('builtin:bash')).toBe('builtin:bash');
   });
   it('caco → bare model-facing name (NOT caco:-prefixed — verified by the C0 probe)', () => {
-    expect(cacoKey('caco_memory')).toBe('caco_memory');
+    expect(cacoKey('caco_wake')).toBe('caco_wake');
   });
   it('mcp → the model-facing name verbatim', () => {
     expect(mcpKey('github-mcp-server-list_issues')).toBe('github-mcp-server-list_issues');

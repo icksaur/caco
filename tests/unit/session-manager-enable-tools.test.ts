@@ -55,7 +55,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 // Registry: resolve the github raw identities to their model-facing keys.
 vi.mock('../../src/tool-key-registry.js', () => ({
   lookupMcpKey: vi.fn((server: string, raw: string) =>

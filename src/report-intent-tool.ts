@@ -25,8 +25,7 @@ export function createReportIntentTool(sessionRef: SessionIdRef | undefined) {
       'Call this ONCE on the first turn of a new session with a short phrase — target ~5 words, e.g. ' +
       '"fix routing bug", "triage email", "capacity planning". This becomes the session title in the ' +
       'session list. It is USER intent, not agent intent: describe the destination, not the step you are ' +
-      'about to take. If User Memory contains an `intent-style` preference (e.g. "prefix with a domain ' +
-      'emoji"), apply it to the phrase. The first valid call sets the title permanently for this session; ' +
+      'about to take. The first valid call sets the title permanently for this session; ' +
       'later calls only update the transient sub-line and do not shimmer the title.',
 
     parameters: z.object({

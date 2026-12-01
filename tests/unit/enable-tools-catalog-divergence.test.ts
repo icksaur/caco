@@ -70,7 +70,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 // The `ado` server is NOT in the catalog stub below, so `ado-get_file` is a key learned in
 // some OTHER session/repo — exactly the cross-repo case that produces a phantom.
 vi.mock('../../src/tool-key-registry.js', () => ({

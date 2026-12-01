@@ -52,7 +52,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 
 function modelWithTiers(id: string, def: { input: number }, lc: { input: number } | null) {
   const tp: Record<string, unknown> = {

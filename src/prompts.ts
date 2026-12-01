@@ -5,7 +5,6 @@
 import { homedir } from 'os';
 import { SYSTEM_MESSAGE_SECTIONS } from '@github/copilot-sdk';
 import { listApplets } from './applet-store.js';
-import { formatMemoryForPrompt } from './memory-tool.js';
 import { WORKFLOW_ENABLED } from './config.js';
 import { getHostShell } from './workflow/shell.js';
 import type { SystemMessage, SdkSystemMessage, SdkSectionOverride } from './types.js';
@@ -40,10 +39,8 @@ async function buildAppletSection(): Promise<string> {
 /**
  * Build the complete system message for new sessions.
  *
- * Built FRESH per session creation, never captured at startup: the memory block below is a
- * dynamic input, and freezing it meant a memory edit did not reach a new session until the
- * process restarted (spec-memory-frozen-in-startup-prompt). Output is deterministic for a
- * given memory + installed applet set — memory keys and applet slugs are both sorted — so
+ * Built FRESH per session creation, never captured at startup: the installed applet set is
+ * a dynamic input. Output is deterministic for a given applet set (slugs are sorted), so
  * rebuilding does not disturb the shared cacheable prefix.
  * 
  * Sections:
@@ -110,17 +107,14 @@ Call \`caco_docs section="applets:usage"\` for URL patterns, \`section="applets:
 
 **Sub-sessions**: \`create_caco_session\` for work the user reviews separately; the built-in \`task\` tool for quick sub-tasks; \`caco_session_delegate\` to hand work to a persistent session and await its reply.
 
-**Memory** is already in your context below — \`caco_memory\` is for changing it, not reading it. Use it when the user says "remember", "forget", "always", or "never" about a preference.
-
 ## Behavior
 - Answer directly, without unnecessary caveats.
 - Access any file or directory the user mentions — you have full permission, so just do it rather than asking.
 - Be concise unless detail is requested.
 - **Never run stop.sh or start.sh** — use the \`restart_server\` tool. Running stop.sh kills your own session.
 - On the first turn of a new session, call \`report_intent\` once with a short phrase describing what the USER wants accomplished (their goal, not your current activity). This becomes the session title.`
-    + formatMemoryForPrompt()
     // Per-session cwd goes LAST: it is the ONLY per-session-variable token, so keeping
-    // it after the stable body + system-wide memory lets sessions in different
+    // it after the stable body lets sessions in different
     // directories still share the entire prefix up to here (spec-prompt-stable-prefix).
     + '\n\n## Session Context\n- **Current directory**: {{SESSION_CWD}} (but not limited to this)'
   };

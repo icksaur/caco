@@ -11,10 +11,10 @@ import { createDocsTool } from '../../src/dev-docs-tool.js';
  * a rule being stated twice, a must-keep being cut, or a docs pointer rotting.
  */
 
-/** The body only: memory and the per-session cwd are appended after it. */
+/** The body only: the per-session cwd is appended after it. */
 async function body(): Promise<string> {
   const msg = await buildSystemMessage();
-  return msg.content.split('\n## User Memory')[0].split('\n## Session Context')[0];
+  return msg.content.split('\n## Session Context')[0];
 }
 
 describe('the prompt does not restate tool mechanics', () => {

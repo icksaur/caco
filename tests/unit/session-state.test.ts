@@ -86,7 +86,7 @@ beforeEach(() => {
   deps.resolveModelAlias.mockReset().mockImplementation((model: string) => 'resolved-' + model);
   deps.resolveSystemMessage.mockReset().mockImplementation((message: string, cwd: string) => message + '@' + cwd);
   // Returns a DIFFERENT value on each call, so a create that reuses a captured
-  // prompt instead of rebuilding is observable (spec-memory-frozen-in-startup-prompt).
+  // prompt instead of rebuilding is observable.
   let buildCount = 0;
   deps.buildSystemMessage.mockReset().mockImplementation(async () => `built-prompt-${++buildCount}`);
 });
@@ -166,8 +166,8 @@ describe('SessionState.ensureSession', () => {
   });
 
   it('rebuilds the system message on EVERY create, never reusing a captured one', async () => {
-    // The freeze bug (spec-memory-frozen-in-startup-prompt): the prompt was built once at
-    // server startup, so a memory edit never reached a later session. Asserting a single
+    // The freeze bug: the prompt was built once at server startup, so a dynamic input
+    // (the installed applets) never reached a later session. Asserting a single
     // create pins nothing — a cached first value looks identical. Only a SECOND create can
     // tell "rebuilt" from "captured", so this asserts the second build's value.
     const preferences = freshPreferences({ lastCwd: '/workspace', lastSessionId: null });

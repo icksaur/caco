@@ -51,7 +51,6 @@ import { isHerdParent } from './herd.js';
 import { AUTO_CONTINUE_CAP } from './auto-continue.js';
 
 
-import { formatMemoryForPrompt } from './memory-tool.js';
 import { buildSystemMessage, resolveSystemMessage, toSdkSystemMessage } from './prompts.js';
 import { samePluginDirectories } from './plugin-directories.js';
 import { DEFAULT_MODEL } from './preferences.js';
@@ -217,17 +216,14 @@ export function shouldUseForkReplaceSystemMessage(
  * Build the resume-time `systemMessage` for `_doResume` (fork cache preservation,
  * spec-session-fork). A forked interactive child's first activation reuses the
  * parent's exact `mode:'replace'` content (so its prefix matches the parent's cache);
- * every other resume keeps the historical behaviour — a `mode:'append'` memory block
- * when memory is present, else nothing. Pure so the exact object the call site sends
+ * every other resume sends no systemMessage. Pure so the exact object the call site sends
  * to `resumeSession` is unit-testable without a resume harness.
  */
 export function resolveResumeSystemMessage(opts: {
   useForkReplace: boolean;
   replaceContent: string;
-  memoryContent: string;
-}): { mode: 'append' | 'replace'; content: string } | undefined {
+}): { mode: 'replace'; content: string } | undefined {
   if (opts.useForkReplace) return { mode: 'replace', content: opts.replaceContent };
-  if (opts.memoryContent) return { mode: 'append', content: opts.memoryContent };
   return undefined;
 }
 
@@ -1312,7 +1308,6 @@ export class SessionManager {
     const applyEffort = storedEffort && storedEffort !== defaultEffort;
     
     let repairMessage: string | undefined;
-    const memoryContent = formatMemoryForPrompt();
     // Fork cache preservation: a forked child copies the parent's system.message event
     // into its history at fork time, and on a plain resume the runtime ALSO generates
     // its own default foundation prompt — a double system message (~2x tokens, 0%
@@ -1331,7 +1326,6 @@ export class SessionManager {
       useForkReplace,
       // Only rebuild the ~13k replace prompt when we actually need it (forked child).
       replaceContent: useForkReplace ? resolveSystemMessage(await buildSystemMessage(), cwd).content : '',
-      memoryContent,
     });
     const tMcp0 = performance.now();
     // cf-reload: a validated snapshot (or `null` = validated-empty) is used verbatim so a

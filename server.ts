@@ -26,7 +26,6 @@ import { scanHerdsOnBoot, onSessionDeleted } from './src/herd-runtime.js';
 import { startAutoArchiveReaper } from './src/session-archive-reaper.js';
 import { createSessionHistoryTool } from './src/session-history-tool.js';
 import { verifySdkProseSections } from './src/prompts.js';
-import { createMemoryTools } from './src/memory-tool.js';
 import { createReportIntentTool } from './src/report-intent-tool.js';
 import { createIndexTool } from './src/index-tool.js';
 import { createRetrieveOutputTool } from './src/observe/retrieve-tool.js';
@@ -37,7 +36,7 @@ import { createSurfaceTools } from './src/surface-tools.js';
 import { createBrowserTools } from './src/browser-tools.js';
 import { createToolRevealTool } from './src/tool-reveal-tool.js';
 import type { SessionIdRef, ToolFactory } from './src/types.js';
-import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, scheduleRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, memoryRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes } from './src/routes/index.js';
+import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, scheduleRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes } from './src/routes/index.js';
 import { initWatchRoutes } from './src/routes/watch.js';
 import { flushAll as flushAllFileEditsCardLists } from './src/file-edits-store.js';
 import { initFileEditsRoutes, flushFileEditsCardList } from './src/routes/file-edits.js';
@@ -225,7 +224,6 @@ app.use('/api', surfaceRoutes);
 app.use('/api', watchRoutes);
 app.use('/api', fileEditsRoutes);
 app.use('/api', draftRoutes);
-app.use('/api', memoryRoutes);
 app.use('/api', usageRoutes);
 app.use('/api', idleRoutes);
 app.use('/api', pagerRoutes);
@@ -308,7 +306,6 @@ async function start(): Promise<void> {
     const delegateTools = createDelegateTool(sessionRef);
     const herdTools = createHerdTools(sessionRef, (id) => sessionManager.getDispatchCorrelationId(id));
     const sessionHistoryTools = createSessionHistoryTool();
-    const memoryTools = createMemoryTools();
     const reportIntentTools = createReportIntentTool(sessionRef);
     const indexTools = createIndexTool(sessionCwd);
     const retrieveTools = createRetrieveOutputTool(sessionCwd, sessionRef);
@@ -321,7 +318,7 @@ async function start(): Promise<void> {
     // NEVER_DEFER_CACO_TOOLS, so a session that never used it gets it deferred.
     const overviewTools = createOverviewTool();
     
-    const allTools = [...appletTools, ...agentTools, ...mcpAuthTools, ...docs, ...extensionTools, ...delegateTools, ...herdTools, ...sessionHistoryTools, ...memoryTools, ...reportIntentTools, ...indexTools, ...retrieveTools, ...workflowTools, ...surfaceTools, ...browserTools, ...toolRevealTools, ...wakeTools, ...overviewTools];
+    const allTools = [...appletTools, ...agentTools, ...mcpAuthTools, ...docs, ...extensionTools, ...delegateTools, ...herdTools, ...sessionHistoryTools, ...reportIntentTools, ...indexTools, ...retrieveTools, ...workflowTools, ...surfaceTools, ...browserTools, ...toolRevealTools, ...wakeTools, ...overviewTools];
     // Capture the full Caco tool catalog (pre-filter, incl. hard-disabled) once, for
     // the mcp-servers applet. See docs/spec-tool-reveal.md Phase A.
     if (sessionManager.getCacoToolCatalog().length === 0) {

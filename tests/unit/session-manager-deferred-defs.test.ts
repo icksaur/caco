@@ -38,7 +38,6 @@ vi.mock('../../src/provider-registry.js', () => ({
   hasProviders: vi.fn(() => false), listByokModels: vi.fn(() => []), resolveModel: vi.fn((m: string) => ({ sdkModel: m, cacoId: m })),
 }));
 vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
-vi.mock('../../src/memory-tool.js', () => ({ formatMemoryForPrompt: vi.fn(() => '') }));
 vi.mock('../../src/tool-key-registry.js', () => ({
   lookupMcpKey: vi.fn(), learnFromMetadata: vi.fn(), keysForServer: vi.fn(() => []), allLearnedKeys: vi.fn(() => []),
 }));

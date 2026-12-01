@@ -2,6 +2,8 @@
  * Client-side type definitions
  */
 
+import type { SessionsListWire, WireModelInfo } from '../../src/wire/sessions-list.js';
+
 /**
  * SDK event structure
  * Used throughout the front-end for event handling
@@ -14,20 +16,7 @@ export interface SessionEvent {
   agentId?: string;
 }
 
-export interface ModelInfo {
-  id: string;
-  name: string;
-  cost: number;
-  priceCategory?: 'low' | 'medium' | 'high' | 'very_high';
-  category?: 'lightweight' | 'versatile' | 'powerful';
-  inputPerMtok?: number;
-  outputPerMtok?: number;
-  cachePerMtok?: number;
-  contextWindow?: number;
-  supportsReasoningEffort?: boolean;
-  supportedReasoningEfforts?: string[];
-  defaultReasoningEffort?: string;
-}
+export type ModelInfo = WireModelInfo;
 
 export type SessionKind = 'interactive' | 'agent' | 'scheduled';
 
@@ -80,15 +69,8 @@ export interface SessionData {
   isHerdParent?: boolean;
 }
 
-export interface SessionsResponse {
-  activeSessionId: string;
-  currentCwd: string;
-  sessions: SessionData[];
-  grouped?: Record<string, SessionData[]>;  // deprecated, peer compat
-  sessionOrder?: string[];   // MRU snapshot order (session IDs)
-  models?: ModelInfo[];    // Models from SDK (if available)
-  unobservedCount?: number; // Total sessions with unobserved activity
-}
+/** GET /api/sessions (shared wire contract, src/wire/sessions-list.ts). */
+export type SessionsResponse = SessionsListWire<SessionData>;
 
 export interface Preferences {
   lastCwd?: string;

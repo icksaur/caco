@@ -16,6 +16,7 @@
     "tsBuildInfoFile": "node_modules/.cache/tsc/frontend.tsbuildinfo"
   },
   "include": [
-    "public/ts/**/*.ts"
+    "public/ts/**/*.ts",
+    "src/wire/**/*.ts"
   ]
 }

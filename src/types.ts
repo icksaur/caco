@@ -139,12 +139,6 @@ export interface SessionResponse {
   hasMessages: boolean;
 }
 
-export interface SessionsListResponse {
-  activeSessionId: string | null;
-  currentCwd: string;
-  sessions: SessionListItem[];
-}
-
 export interface CopilotClient {
   start(): Promise<void>;
   stop(): Promise<void>;

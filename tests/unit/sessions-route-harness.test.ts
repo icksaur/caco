@@ -397,6 +397,14 @@ describe('sessions route harness', () => {
     expect(body.models[0]).toMatchObject({ id: 'model-a', cost: 1, supportsReasoningEffort: true });
   });
 
+  it('lists sessions with a null active id when nothing is selected (wire contract)', async () => {
+    state.activeSessionId = null;
+    const body = await (await request('/sessions')).json() as import('../../src/wire/sessions-list.js').SessionsListWire<unknown>;
+    expect(body.activeSessionId).toBeNull();
+    expect(Object.keys(body).sort()).toEqual(['activeSessionId', 'currentCwd', 'models', 'peers', 'sessionOrder', 'sessions', 'unobservedCount']);
+    expect(body.peers).toEqual({});
+  });
+
   it('refuses to move (export with delete=true) a busy session, so a migration always deletes its source', async () => {
     const id = '11111111-2222-4333-8444-555555555555';
     state.busyIds.add(id);

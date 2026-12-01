@@ -9,6 +9,7 @@
  * - DELETE /api/sessions/:id - Delete session
  */
 
+import type { SessionsListWire } from '../wire/sessions-list.js';
 import { Router, Request, Response } from 'express';
 import express from 'express';
 import { existsSync, statSync, readFileSync } from 'fs';
@@ -189,7 +190,7 @@ router.get('/sessions', async (_req: Request, res: Response) => {
 
   // Fetch peer sessions (non-blocking, best-effort)
   const peers = getPeers();
-  const peerSessions: Record<string, unknown> = {};
+  const peerSessions: SessionsListWire<unknown>['peers'] = {};
   if (peers.length > 0) {
     const results = await Promise.allSettled(
       peers.map(async (peer) => {
@@ -202,13 +203,13 @@ router.get('/sessions', async (_req: Request, res: Response) => {
       if (result.status === 'fulfilled' && result.value) {
         const { peer, data } = result.value;
         // Peer compat: handle both flat sessions and legacy grouped format
-        const peerList = data.sessions || Object.values(data.grouped || {}).flat();
+        const peerList: unknown[] = data.sessions || Object.values(data.grouped || {}).flat();
         peerSessions[`${peer.hostname} (${peer.url})`] = peerList;
       }
     }
   }
   
-  res.json({
+  const body: SessionsListWire<typeof sessions[number]> = {
     activeSessionId: sessionState.activeSessionId,
     currentCwd: process.cwd(),
     sessions,
@@ -218,8 +219,9 @@ router.get('/sessions', async (_req: Request, res: Response) => {
     models: models.map(m => {
       const s = modelCostSummary(m);
       return { id: m.id, name: m.name, cost: s.multiplier, priceCategory: s.priceCategory, category: s.category, inputPerMtok: s.inputPerMtok, outputPerMtok: s.outputPerMtok, cachePerMtok: s.cachePerMtok, contextWindow: s.contextWindow, supportsReasoningEffort: m.capabilities?.supports?.reasoningEffort ?? false, supportedReasoningEfforts: m.supportedReasoningEfforts, defaultReasoningEffort: m.defaultReasoningEffort };
-    })
-  });
+    }),
+  };
+  res.json(body);
 });
 
 router.get('/sessions/search', (req: Request, res: Response) => {

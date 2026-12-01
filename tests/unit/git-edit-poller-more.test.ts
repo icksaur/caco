@@ -123,7 +123,8 @@ afterEach(() => {
   watcherState.watched.clear();
   restoreGitIsolationEnv();
   for (const dir of scratchRoots.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
+    // A git child spawned by a late poll can still hold the dir on Windows.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -196,7 +197,8 @@ describe('createGitEditPoller poll lifecycle', () => {
 
     poller.triggerPoll('s-life', 'event');
 
-    await vi.waitFor(() => expect(eventBus.broadcastEvent).toHaveBeenCalledTimes(1), { timeout: 1000 });
+    // Each poll spawns git; on a loaded Windows box that alone can take seconds.
+    await vi.waitFor(() => expect(eventBus.broadcastEvent).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     const [, event] = eventBus.broadcastEvent.mock.calls[0];
     expect(event).toMatchObject({
       type: 'caco.edit',

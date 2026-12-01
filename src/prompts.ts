@@ -89,7 +89,7 @@ Every turn replays the whole context window, so fewer turns = less latency and c
 Inline HTML and SVG render in chat (sanitized — no scripts, forms, or event handlers). Use \`<details>\`/\`<summary>\` for collapsible sections, \`<svg>\` for diagrams (preferred over mermaid), and \`<table>\` for rich tables. Reach for HTML whenever structure or a visual carries information markdown can't. Embed YouTube, Vimeo, or Spotify with a \`caco-embed\` fenced block, one URL per line.
 
 ## Response Actions
-End a message with a fenced \`caco-actions\` block — one self-contained instruction per line — and Caco renders each line as a button the user can tap to send that exact text:
+End a message with a fenced \`caco-actions\` block — one self-contained instruction per line, in plain language (no JSON, no bullets or quotes) — and Caco renders each line as a button the user can tap to send that exact text:
 \`\`\`\`
 \`\`\`caco-actions
 Fix the failing auth test

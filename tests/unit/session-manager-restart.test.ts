@@ -1,75 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const sdk = vi.hoisted(() => {
-  const fakeClient = {
-    start: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
-    forceStop: vi.fn(async () => {}),
-    ping: vi.fn(async () => ({ message: 'ok', timestamp: new Date(0).toISOString() })),
-    getState: vi.fn(() => 'connected'),
-    createSession: vi.fn(async () => ({ sessionId: 'created', disconnect: vi.fn(async () => {}) })),
-    resumeSession: vi.fn(async () => ({ sessionId: 'resumed', disconnect: vi.fn(async () => {}) })),
-    deleteSession: vi.fn(async () => {}),
-    listModels: vi.fn(async () => []),
-    rpc: {
-      account: { getQuota: vi.fn(async () => ({ quotaSnapshots: {} })) },
-      models: { list: vi.fn(async () => ({ models: [] })) },
-      tools: { list: vi.fn(async () => ({ tools: [] })) },
-      sessions: { fork: vi.fn(async () => ({ sessionId: 'forked' })) },
-    },
-  };
-  return {
-    fakeClient,
-    // Each start yields a DISTINCT instance that shares fakeClient's spies via the
-    // prototype. Session-manager guards remediation on client identity, so a
-    // singleton fake would make that guard untestable (every client would compare
-    // equal) while still letting the assertions read from one set of spies.
-    CopilotClient: vi.fn(function CopilotClient() { return Object.create(fakeClient); }),
-    approveAll: vi.fn(),
-  };
-});
-
-const storage = vi.hoisted(() => {
-  const meta = new Map<string, Record<string, unknown>>();
-  return {
-    meta,
-    ensureSessionMeta: vi.fn((sessionId: string) => { if (!meta.has(sessionId)) meta.set(sessionId, { name: '' }); }),
-    getSessionMeta: vi.fn((sessionId: string) => meta.get(sessionId)),
-    setSessionMeta: vi.fn((sessionId: string, value: Record<string, unknown>) => meta.set(sessionId, value)),
-    updateSessionMeta: vi.fn((sessionId: string, mutate: (m: Record<string, unknown>) => void, opts?: { createIfMissing?: boolean }) => {
-      const existing = meta.get(sessionId);
-      if (!existing && opts?.createIfMissing === false) return false;
-      const value = existing ?? { name: '' };
-      mutate(value);
-      meta.set(sessionId, value);
-      return true;
-    }),
-    setSessionOrder: vi.fn(),
-  };
-});
-
-const runtime = vi.hoisted(() => ({ disposeSessionRuntime: vi.fn() }));
-const eventBus = vi.hoisted(() => ({ broadcastEvent: vi.fn(), broadcastGlobalEvent: vi.fn() }));
+const sdk = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeSdk({ distinctClients: true }));
+const storage = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeStorage());
+const runtime = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeRuntime());
+const eventBus = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeEventBus());
 
 vi.mock('@github/copilot-sdk', () => sdk);
 vi.mock('../../src/storage.js', () => storage);
 vi.mock('../../src/session-runtime.js', () => runtime);
 vi.mock('../../src/event-bus.js', () => eventBus);
-vi.mock('../../src/sdk-session-store.js', () => ({
-  readSessionWorkspace: vi.fn(() => null),
-  readSessionEvents: vi.fn(() => []),
-  readSessionHeadResult: vi.fn(() => ({ ok: true, value: { start: null, hasMore: false } })),
-  parseSessionModel: vi.fn(() => null),
-  listSessionIds: vi.fn(() => []),
-  STATE_DIR: '/tmp/nonexistent-state',
-}));
-vi.mock('../../src/mcp-config-loader.js', () => ({ loadMcpServers: vi.fn(async () => ({})) }));
-vi.mock('../../src/provider-registry.js', () => ({
-  hasProviders: vi.fn(() => false),
-  listByokModels: vi.fn(() => []),
-  resolveModel: vi.fn((model: string) => ({ sdkModel: model, cacoId: model })),
-}));
-vi.mock('../../src/quota-poller.js', () => ({ pollQuota: vi.fn() }));
+vi.mock('../../src/sdk-session-store.js', async () => (await import('../helpers/session-manager-fakes.js')).fakeSdkSessionStore());
+vi.mock('../../src/mcp-config-loader.js', async () => (await import('../helpers/session-manager-fakes.js')).fakeMcpConfigLoader());
+vi.mock('../../src/provider-registry.js', async () => (await import('../helpers/session-manager-fakes.js')).fakeProviderRegistry());
+vi.mock('../../src/quota-poller.js', async () => (await import('../helpers/session-manager-fakes.js')).fakeQuotaPoller());
 
 type Manager = { create: (cwd: string, opts: { model: string; toolFactory: () => unknown[] }) => Promise<string>; ensureClientHealthy: () => Promise<void> };
 

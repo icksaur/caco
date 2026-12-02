@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractActionOptions, normalizeOptions, MAX_OPTION_LENGTH } from '../../src/offer-action-parse.js';
+import { extractActionOptions, normalizeOptions, isTodoOption, MAX_OPTION_LENGTH, MAX_TODOS } from '../../src/offer-action-parse.js';
 
 const block = (lines: string[]) => '```caco-actions\n' + lines.join('\n') + '\n```';
 
@@ -79,5 +79,67 @@ describe('extractActionOptions', () => {
   it('requires the fence at line start (rejects indented/inline)', () => {
     const msg = 'text ```caco-actions\nNope\n```';
     expect(extractActionOptions(msg)).toEqual([]);
+  });
+});
+
+describe('offer todos (spec-offer-todos A1)', () => {
+  it('isTodoOption matches todo: in any case, after leading spaces, and nothing else', () => {
+    expect(isTodoOption('todo: approve it')).toBe(true);
+    expect(isTodoOption('TODO: approve it')).toBe(true);
+    expect(isTodoOption('   Todo:x')).toBe(true);
+    expect(isTodoOption('todo approve it')).toBe(false);
+    expect(isTodoOption('a todo: inside')).toBe(false);
+    expect(isTodoOption('todos: no')).toBe(false);
+    expect(isTodoOption('')).toBe(false);
+  });
+
+  it('keeps todos with the prefix, todos first then buttons, each in order', () => {
+    const out = extractActionOptions(block(['Continue', 'todo: Approve PR 1', 'Check build', 'TODO: Sign in']));
+    expect(out).toEqual(['todo: Approve PR 1', 'TODO: Sign in', 'Continue', 'Check build']);
+  });
+
+  it('caps todos at 3 and buttons at 4 independently', () => {
+    const lines = ['b1', 'todo: t1', 'b2', 'todo: t2', 'b3', 'todo: t3', 'b4', 'todo: t4', 'b5'];
+    const out = extractActionOptions(block(lines));
+    expect(MAX_TODOS).toBe(3);
+    expect(out).toEqual(['todo: t1', 'todo: t2', 'todo: t3', 'b1', 'b2', 'b3', 'b4']);
+  });
+
+  it('a todo-only block is kept', () => {
+    expect(extractActionOptions(block(['todo: Approve PR 1']))).toEqual(['todo: Approve PR 1']);
+  });
+
+  it('truncates todo lines at the same 200-char cap', () => {
+    const out = normalizeOptions(['todo: ' + 'z'.repeat(300)]);
+    expect(out[0]).toHaveLength(MAX_OPTION_LENGTH);
+    expect(out[0].startsWith('todo: ')).toBe(true);
+  });
+});
+
+describe('JSON-shaped offers are recovered (spec-offer-todos A9)', () => {
+  it('a whole-body JSON array of strings becomes one line each', () => {
+    expect(extractActionOptions(block(['["Fix it","todo: Approve PR 2"]']))).toEqual(['todo: Approve PR 2', 'Fix it']);
+  });
+
+  it('a multi-line array of objects uses prompt, then text, then label', () => {
+    const body = ['[', '{"label": "L", "prompt": "Run tests"},', '{"text": "Add a test"},', '{"label": "Ship it"}', ']'];
+    expect(extractActionOptions(block(body))).toEqual(['Run tests', 'Add a test', 'Ship it']);
+  });
+
+  it('a single object line becomes its field, alongside plain lines', () => {
+    expect(extractActionOptions(block(['{"label": "Fix it", "prompt": "Fix the bug"}', 'Plain line'])))
+      .toEqual(['Fix the bug', 'Plain line']);
+  });
+
+  it('mixed arrays, non-string arrays and unparseable lines are taken literally', () => {
+    expect(extractActionOptions(block(['["a", {"prompt": "b"}]']))).toEqual(['["a", {"prompt": "b"}]']);
+    expect(extractActionOptions(block(['[1,2]']))).toEqual(['[1,2]']);
+    expect(extractActionOptions(block(['"Quoted but fine', '[not json', '{"prompt": 5}'])))
+      .toEqual(['"Quoted but fine', '[not json', '{"prompt": 5}']);
+  });
+
+  it('drops recovered strings with control characters', () => {
+    expect(extractActionOptions(block(['["ok","bad\\nline","nul\\u0000"]']))).toEqual(['ok']);
+    expect(extractActionOptions(block(['{"prompt": "tab\\there"}', 'kept']))).toEqual(['kept']);
   });
 });

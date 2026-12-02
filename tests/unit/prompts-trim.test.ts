@@ -65,6 +65,39 @@ describe('each rule is stated once', () => {
   }
 });
 
+describe('the Response Actions section (spec-offer-todos A7)', () => {
+  async function section(): Promise<string> {
+    const text = await body();
+    return text.split('## Response Actions')[1].split('\n## ')[0];
+  }
+
+  it('forbids JSON, quotes, bullets and objects', async () => {
+    const s = await section();
+    expect(s).toContain('no JSON, no quotes, no bullets or numbering, no objects');
+  });
+
+  it('describes todo: lines as tasks, not buttons', async () => {
+    const s = await section();
+    expect(s).toContain('A line starting with `todo:` is not a button');
+    expect(s).toMatch(/at most 3/);
+  });
+
+  it('shows an example block with two plain lines and one todo: line with a URL', async () => {
+    const s = await section();
+    const example = /```caco-actions\n([\s\S]*?)\n```/.exec(s);
+    expect(example).not.toBeNull();
+    const lines = example![1].split('\n');
+    const todos = lines.filter(l => /^todo:/i.test(l));
+    expect(todos).toHaveLength(1);
+    expect(todos[0]).toMatch(/https:\/\/\S+/);
+    expect(lines.filter(l => !/^todo:/i.test(l))).toHaveLength(2);
+  });
+
+  it('uses no em dashes', async () => {
+    expect(await section()).not.toContain('\u2014');
+  });
+});
+
 describe('the things only the prompt can say survive', () => {
   it('keeps the four must-keeps', async () => {
     const text = await body();

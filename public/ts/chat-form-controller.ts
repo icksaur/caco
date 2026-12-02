@@ -34,6 +34,7 @@ import { dispatchPrompt, dispatchSteer } from './message-streaming.js';
 import { showNewChatError } from './model-selector.js';
 import { removeImage } from './image-paste.js';
 import { buildResponseOptionsHtml } from './response-option-html.js';
+import { isTodoOption, renderTodoLine, TODO_EMOJI } from './offer-todo.js';
 
 const DRAFT_DEBOUNCE_MS = 1000;
 const DRAFT_BODY_CAP = 1024 * 1024;  // 1 MiB; matches server limit
@@ -44,11 +45,26 @@ const NEWCHAT_DRAFT_KEY = '__newchat__';
  *  rendering off its own click handler. The canonical (≤200-char) action text
  *  is carried verbatim in BOTH `data-prompt` (sent on click) and `title` (hover
  *  tooltip) via one escape, so the two are byte-identical; the visible label is
- *  ellipsis-truncated by CSS so four buttons fit a 2x2 grid. Exported for tests. */
+ *  ellipsis-truncated by CSS so four buttons fit a 2x2 grid. Todo lines
+ *  (spec-offer-todos) render first as plain `.response-todo` rows built with DOM
+ *  APIs: not buttons, never muted, never staged. Exported for tests. */
 export function renderResponseOptions(container: HTMLElement, options: string[], muted: boolean): void {
   if (options.length === 0) { container.style.display = 'none'; return; }
   container.style.display = '';
-  container.innerHTML = buildResponseOptionsHtml(options, muted);
+  container.innerHTML = buildResponseOptionsHtml(options.filter(o => !isTodoOption(o)), muted);
+  const rows = options.filter(isTodoOption).map(line => {
+    const row = document.createElement('div');
+    row.className = 'response-todo';
+    const emoji = document.createElement('span');
+    emoji.className = 'todo-emoji';
+    emoji.setAttribute('aria-hidden', 'true');
+    emoji.textContent = TODO_EMOJI;
+    const text = document.createElement('span');
+    renderTodoLine(text, line);
+    row.append(emoji, text);
+    return row;
+  });
+  container.prepend(...rows);
 }
 
 /** Binding identifies which key the form's input routes drafts under.

@@ -109,6 +109,12 @@ describe('needsTriage', () => {
     expect(needsTriage(withExtra, NOW)).toBe(true);
   });
 
+  it('a session whose offer is todo-only is on the board (spec-offer-todos A3)', () => {
+    expect(needsTriage(input({ responseOptions: ['todo: Approve PR 5938'] }), NOW)).toBe(true);
+    const view = buildPagerView([input({ responseOptions: ['todo: Approve PR 5938'] })], 0, 1, NOW);
+    expect(view.waiting.map(w => w.options)).toEqual([['todo: Approve PR 5938']]);
+  });
+
   it('does not throw when responseOptions is absent', () => {
     const bare = input({ responseOptions: undefined });
     delete (bare as { responseOptions?: string[] }).responseOptions;

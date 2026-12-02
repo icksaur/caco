@@ -363,6 +363,30 @@ describe('applyDispatchEventEffects', () => {
         const meta = reoffer({ responseOptions: undefined, responseOptionsAt: T0 }, ['Approve', 'Reject']);
         expect(meta.responseOptionsAt).not.toBe(T0);
       });
+
+      it('a todo-only block is an offer: stamps and bumps; an identical re-issue does not (spec-offer-todos A2)', () => {
+        const v0 = activityVersion.version;
+        const meta = reoffer({}, ['todo: Approve PR 5938']);
+        expect(meta.responseOptions).toEqual(['todo: Approve PR 5938']);
+        expect(meta.responseOptionsAt).toBeDefined();
+        expect(activityVersion.version).toBe(v0 + 1);
+
+        const stamp = meta.responseOptionsAt;
+        reoffer(meta, ['todo: Approve PR 5938']);
+        expect(meta.responseOptionsAt).toBe(stamp);
+        expect(activityVersion.version).toBe(v0 + 1);
+      });
+
+      it('moving a todo past a button, or changes beyond the caps, keep the stamp (spec-offer-todos A9)', () => {
+        const v0 = activityVersion.version;
+        const base = { responseOptions: ['todo: Sign in', 'Continue', 'Retry'], responseOptionsAt: T0 };
+        const moved = reoffer({ ...base }, ['Continue', 'todo: Sign in', 'Retry']);
+        expect(moved.responseOptionsAt).toBe(T0);
+        const full = { responseOptions: ['todo: a', 'todo: b', 'todo: c', '1', '2', '3', '4'], responseOptionsAt: T0 };
+        const extra = reoffer({ ...full }, ['todo: a', 'todo: b', 'todo: c', 'todo: d', '1', '2', '3', '4', '5']);
+        expect(extra.responseOptionsAt).toBe(T0);
+        expect(activityVersion.version).toBe(v0);
+      });
     });
   });
 

@@ -256,6 +256,19 @@ input[type="text"]:focus {
    reversible if a muted button still accepts a click. */
 .response-option-btn.muted { opacity: 0.3; }
 .response-option-btn.muted:hover { opacity: 0.6; }
+/* Offer todos (spec-offer-todos): a note for the user, not a button. Full row,
+   muted text, never dimmed with the buttons. */
+.response-todo {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  padding: 2px 4px;
+  word-break: break-word;
+}
+.response-todo .todo-emoji { flex-shrink: 0; }
+.response-todo a { color: var(--color-accent); }
 
 /* Input bar - horizontal flex container */
 .chat-form .input-bar {

@@ -699,3 +699,101 @@ describe('pager-filter matchesQuery', () => {
     expect(matchesQuery('anything', '   ')).toBe(true);
   });
 });
+
+describe('offer todos on the card (spec-offer-todos)', () => {
+  const TODO = 'todo: Approve PR 5938 at https://example.com/pr/5938';
+  const todos = (i = 0): HTMLElement[] => [...cards()[i].querySelectorAll('.todo')] as HTMLElement[];
+  const optionTexts = (i = 0): string[] => [...cards()[i].querySelectorAll('.option')].map(b => b.textContent ?? '');
+
+  it('A5: renders todos above the option buttons, with the emoji and the full text', async () => {
+    await deliver(view([entry({ options: ['Continue', TODO, 'Retry'] })]));
+    const kids = [...cards()[0].querySelector('.options')!.children];
+    expect(kids.map(k => k.className)).toEqual(['todo', 'option', 'option']);
+    const [row] = todos();
+    expect(row.querySelector('.todo-emoji')!.textContent).toBe('📋');
+    expect(row.textContent).toBe('📋' + TODO);
+    const a = row.querySelector('a')!;
+    expect(a.getAttribute('href')).toBe('https://example.com/pr/5938');
+    expect(a.target).toBe('_blank');
+    expect(a.rel).toBe('noopener noreferrer');
+    expect(optionTexts()).toEqual(['Continue', 'Retry']);
+  });
+
+  it('A5: clicking a todo stages and sends nothing', async () => {
+    await deliver(view([entry({ options: ['Continue', TODO] })]));
+    todos()[0].click();
+    await flush();
+    expect(well()!.value).toBe('');
+    expect(posts).toHaveLength(0);
+  });
+
+  it('A5: a todo-only card still has the well, and Send follows its usual rule', async () => {
+    await deliver(view([entry({ options: [TODO] })]));
+    expect(optionTexts()).toEqual([]);
+    expect(well()).not.toBeNull();
+    expect(sendBtn()!.hidden).toBe(true);
+    await type('done, continue');
+    expect(sendBtn()!.hidden).toBe(false);
+    sendBtn()!.click();
+    await flush();
+    expect(posts).toHaveLength(1);
+  });
+
+  it('A5: markup in a todo renders as text', async () => {
+    await deliver(view([entry({ options: ['todo: <img src=x onerror="alert(1)">'] })]));
+    expect(cards()[0].querySelector('img')).toBeNull();
+    expect(todos()[0].textContent).toContain('<img');
+  });
+
+  it('A6: the notification preview prefers a button over a todo', async () => {
+    const ingest = vi.fn();
+    const w = window as unknown as { cacoAttention?: unknown };
+    w.cacoAttention = { createAttentionOwner: () => ({ ingest }), mountEnableControl: () => {} };
+    try {
+      boot();
+      await deliver(view([entry({ options: [TODO, 'Continue'] }), entry({ sessionId: 's-2', options: [TODO] })]));
+      const offerText = ingest.mock.calls[0][3] as (sid: string) => string | undefined;
+      expect(offerText('s-1')).toBe('Continue');
+      expect(offerText('s-2')).toBe(TODO);
+    } finally {
+      delete w.cacoAttention;
+    }
+  });
+
+  it('A10: fails closed to plain text rows when the helper global is missing', async () => {
+    const w = window as unknown as { cacoPagerFilter?: unknown };
+    const saved = w.cacoPagerFilter;
+    delete w.cacoPagerFilter;
+    try {
+      boot();
+      await deliver(view([entry({ options: ['Continue', TODO] })]));
+      expect(todos()).toHaveLength(1);
+      expect(todos()[0].textContent).toBe('📋' + TODO);
+      expect(todos()[0].querySelector('a')).toBeNull();
+      expect(optionTexts()).toEqual(['Continue']);
+    } finally {
+      w.cacoPagerFilter = saved;
+    }
+  });
+
+  it('A10: a stale card removes its todo links but keeps the text and the draft', async () => {
+    await deliver(view([entry({ options: ['Continue', TODO] })]));
+    vi.useFakeTimers();
+    try {
+      const w = well()!;
+      w.value = 'my draft';
+      w.dispatchEvent(new Event('input', { bubbles: true }));
+      w.focus();
+      parked.shift()!.resolve({ ok: true, status: 200, json: () => Promise.resolve(view([])) });
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(61_000);
+      const card = cards()[0];
+      expect(card.classList.contains('stale')).toBe(true);
+      expect(card.querySelector('.todo a')).toBeNull();
+      expect(todos()[0].textContent).toBe('📋' + TODO);
+      expect(w.value).toBe('my draft');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

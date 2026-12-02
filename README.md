@@ -179,6 +179,11 @@ To triage several machines on one board, use the merged pager in the [Portal](#p
 - **A card appears** for every session that has stopped and is holding an unhandled
   offer — its last message ended with a `caco-actions` block — showing the session
   name and the full text of every action it offered.
+- **Todos.** A `caco-actions` line starting with `todo:` is something you must do
+  yourself (approve a PR, sign in). It shows above the buttons, in the chat and on
+  the card, as a 📋 note rather than a button; URLs in it are links. It is never
+  staged or sent, and it is replaced by the next offer like the buttons are. A
+  card with only todos still has the *something else …* well.
 - **Click an action** to put that exact text in the card's well; press **Send** to
   deliver it and the card leaves the board. The click stages rather than sends, so
   a mis-tap costs nothing and you can amend the wording first. **Dismiss** takes

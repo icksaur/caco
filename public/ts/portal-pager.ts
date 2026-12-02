@@ -10,6 +10,7 @@ import { BRIDGE, isValidSessionId, originOf, type ActionResult } from './pager-b
 import { isGlyphFolder } from './glyph-folder.js';
 import { createAttentionOwner, mountEnableControl, pageIsAttended, type OwnerWindow } from './attention-owner.js';
 import { createNavQueue, type NavQueue } from './portal-nav.js';
+import { firstPreviewOption } from './offer-todo.js';
 
 export const WATCH_EVERY_MS = 15_000;
 export const STALE_MS = 30_000;
@@ -383,7 +384,7 @@ if (g.window && host) {
     setRepeat: (fn, ms) => setInterval(fn, ms),
     onChange: v => host.setPagerCount?.(v.waiting.length),
     onView: (peer, raw, view, feed) => owner?.ingest(peer.id, peer.name, raw,
-      sid => view.waiting.find(x => x.sessionId === sid)?.options[0], feed),
+      sid => firstPreviewOption(view.waiting.find(x => x.sessionId === sid)?.options), feed),
   });
   w.cacoPortalPager = pager;
   w.addEventListener('message', e => pager.handleMessage(e));

@@ -170,3 +170,66 @@ describe('clicking an offered action stages it', () => {
     expect(mutedRule![1]).not.toContain('pointer-events');
   });
 });
+
+describe('offer todos in the chat form (spec-offer-todos A4)', () => {
+  const TODO = 'todo: Approve PR 5938 at https://example.com/pr/5938';
+  const MIXED = ['Continue the rollout', TODO, 'Check the build'];
+  const todos = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll('.response-todo')] as HTMLElement[];
+
+  function mountWith(options: string[]): ReturnType<typeof mount> {
+    const m = mount();
+    formStateStore.set({ sessionBusy: false, options: options.slice() });
+    return m;
+  }
+
+  it('renders todos above the buttons with the emoji and the full text', () => {
+    const { optionsEl } = mountWith(MIXED);
+    const kids = [...optionsEl.children];
+    expect(kids[0].className).toBe('response-todo');
+    expect(kids.slice(1).every(k => k.classList.contains('response-option-btn'))).toBe(true);
+    const [row] = todos(optionsEl);
+    expect(row.querySelector('.todo-emoji')!.textContent).toBe('📋');
+    expect(row.textContent).toBe('📋' + TODO);
+    expect(row.querySelector('a')!.getAttribute('href')).toBe('https://example.com/pr/5938');
+    expect(buttons(optionsEl).map(b => b.dataset.prompt)).toEqual(['Continue the rollout', 'Check the build']);
+  });
+
+  it('a todo is not a button, not focusable, and clicking it stages and sends nothing', () => {
+    const { optionsEl, textarea } = mountWith(MIXED);
+    const [row] = todos(optionsEl);
+    expect(row.tagName).toBe('DIV');
+    expect(row.hasAttribute('tabindex')).toBe(false);
+    row.click();
+    row.querySelector('span:last-child')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(textarea.value).toBe('');
+    expect(seams.dispatchPrompt).not.toHaveBeenCalled();
+    expect(seams.dispatchSteer).not.toHaveBeenCalled();
+  });
+
+  it('buttons still stage, and muting dims buttons only', () => {
+    const { optionsEl, textarea } = mountWith(MIXED);
+    buttons(optionsEl)[0].click();
+    expect(textarea.value).toBe('Continue the rollout');
+    expect(buttons(optionsEl).every(b => b.classList.contains('muted'))).toBe(true);
+    expect(todos(optionsEl)[0].classList.contains('muted')).toBe(false);
+  });
+
+  it('a todo-only offer shows the todo and no buttons', () => {
+    const { optionsEl } = mountWith([TODO]);
+    expect(optionsEl.style.display).not.toBe('none');
+    expect(todos(optionsEl)).toHaveLength(1);
+    expect(buttons(optionsEl)).toHaveLength(0);
+  });
+
+  it('markup in a todo renders as text (spec-offer-todos A8)', () => {
+    const { optionsEl } = mountWith(['todo: <img src=x onerror="alert(1)"> fix it']);
+    expect(optionsEl.querySelector('img')).toBeNull();
+    expect(todos(optionsEl)[0].textContent).toContain('<img src=x onerror="alert(1)">');
+  });
+
+  it('a new client with an old peer (no todos) renders as today (spec-offer-todos A10)', () => {
+    const { optionsEl } = mountWith(OPTIONS);
+    expect(todos(optionsEl)).toHaveLength(0);
+    expect(buttons(optionsEl).map(b => b.dataset.prompt)).toEqual(OPTIONS);
+  });
+});

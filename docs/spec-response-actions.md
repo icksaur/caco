@@ -26,6 +26,44 @@ Show the git diff
   immediately. Not "next bug" or "tell me more" — ask those in prose.
 - Omit stop/pause/done/cancel options.
 
+### Todo lines
+
+A line starting with `todo:` (case-insensitive, after trimming) is a task the user
+must do personally (approve a PR, sign in, change a production setting). It is shown
+as a note above the buttons with a fixed 📋 emoji, keeps its `todo:` prefix, is never
+a button, and is never staged or sent. See `docs/spec-offer-todos.md`.
+
+````
+```caco-actions
+todo: Approve PR 5938 at https://dev.azure.com/org/project/_git/repo/pullrequest/5938
+Done approving, continue the rollout
+```
+````
+
+- At most 3 todos and at most 4 buttons, capped separately. The stored list is the
+  todos first, then the buttons, each in its original order, so moving a todo past
+  a button is not a new offer.
+- A block with only todos is still an offer: the session shows on the pager as
+  waiting on the user.
+- Previews (pager card summary, notification text) show the first button, else the
+  first todo.
+
+### Links in todo lines
+
+`http://` and `https://` URLs in todo lines render as links that open in a new tab
+(`rel="noopener noreferrer"`); button text never links. Trailing `.,;:!?` stay
+text, and a trailing `)`, `]` or `}` stays text only when it is unbalanced. URLs
+with userinfo (`user@host`), a backslash, any other scheme, or that run into the end
+of a line cut at 200 chars stay text. Rendering uses DOM APIs only.
+
+### JSON recovery
+
+The format is plain lines, but if a block's whole body is a JSON array of strings,
+or of objects with a string `prompt`, `text` or `label` (first present wins), each
+element becomes one line. A single line that is such an object becomes that field.
+Recovered strings with control characters are dropped; everything else is taken
+literally, line by line.
+
 ## When to offer
 
 Whenever a turn ends with 1–4 concrete next steps the user is likely to pick.
@@ -50,21 +88,24 @@ always end that reply with a `caco-actions` block.
 
 ## Design
 
-- Parser: `src/offer-action-parse.ts` (`extractActionOptions`, final-trailer rule;
-  `normalizeOptions` for the 1–4 / ≤200 validation).
+- Parser: `src/offer-action-parse.ts` (`extractActionOptions`, final-trailer rule,
+  JSON recovery; `normalizeOptions` for the separate 3-todo / 4-button / ≤200
+  validation; `isTodoOption`).
 - Server: `src/dispatch-events.ts` parses `assistant.message` content and writes
   `meta.responseOptions`.
 - Client hide: `public/ts/markdown-renderer.ts` `code()` renderer + the streaming
   guard `stripStreamingActionBlock` in `public/ts/streaming-markdown.ts`.
 - Buttons: `public/ts/chat-form-controller.ts` renders `.response-option-btn` from
-  `responseOptions`; click sets the textarea and submits.
+  `responseOptions`; click stages the text in the textarea. Todo lines render as
+  `.response-todo` rows through `public/ts/offer-todo.ts`, which `pager.html` also
+  uses via the `pager-filter.js` global.
 
 ## Acceptance
 
 - Observable: Agent ends a message with a `caco-actions` block → 1–4 buttons appear above the input. Clicking a button sends it verbatim and clears the buttons. Block text hidden from rendered transcript.
 - Budgets: 1–4 options, ≤200 chars each. Block suppressed during streaming (no flicker).
 - Gates: `npm run build`, `npm test` green.
-- Oracles: `tests/unit/offer-action-parse.test.ts` (parse + normalization); `tests/unit/streaming-action-block.test.ts` (stream suppression); `tests/unit/response-option-html.test.ts` (button rendering).
+- Oracles: `tests/unit/offer-action-parse.test.ts` (parse + normalization); `tests/unit/streaming-action-block.test.ts` (stream suppression); `tests/unit/response-option-html.test.ts` (button rendering); `tests/unit/offer-todo.test.ts` (todo lines and links, see `docs/spec-offer-todos.md`).
 
 ## Plan
 

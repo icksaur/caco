@@ -43,6 +43,11 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 }
 .option:hover:not(:disabled) { background: #333; border-color: #007acc; }
 .option:disabled { opacity: 0.5; cursor: default; }
+/* Offer todos (spec-offer-todos): a task for the user, shown as a note above the
+   options. Not a button and never staged; links in it are ordinary links. */
+.todo { display: flex; gap: 8px; color: #999; font-size: 15px; line-height: 1.5; padding: 2px 2px; word-break: break-word; }
+.todo-emoji { flex-shrink: 0; }
+.todo a { color: #9cc3e0; }
 
 /* The well borrows .option's metrics so it reads as one more item in the stack. */
 .well-wrap { margin-top: 10px; }
@@ -168,8 +173,39 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
   function offerTextOf(view) {
     return function (sessionId) {
       var w = (view.waiting || []).filter(function (x) { return x.sessionId === sessionId; })[0];
-      return w && w.options && typeof w.options[0] === 'string' ? w.options[0] : undefined;
+      return w ? previewOption(w.options) : undefined;
     };
+  }
+
+  // Offer todos (spec-offer-todos) use the shared helpers in pager-filter.js.
+  // If that script failed to load, a todo still renders as a plain text row,
+  // never as a button (fail closed).
+  function isTodo(line) {
+    var f = window.cacoPagerFilter;
+    if (f && f.isTodoOption) return f.isTodoOption(line);
+    return /^todo:/i.test(String(line).trim());
+  }
+
+  function previewOption(options) {
+    var f = window.cacoPagerFilter;
+    if (f && f.firstPreviewOption) return f.firstPreviewOption(options);
+    if (!Array.isArray(options)) return undefined;
+    var lines = options.filter(function (o) { return typeof o === 'string'; });
+    var buttons = lines.filter(function (o) { return !isTodo(o); });
+    return buttons.length ? buttons[0] : lines[0];
+  }
+
+  function todoRow(line) {
+    var row = el('div', 'todo');
+    var emoji = el('span', 'todo-emoji', '\uD83D\uDCCB');
+    emoji.setAttribute('aria-hidden', 'true');
+    var text = el('span', 'todo-text');
+    var f = window.cacoPagerFilter;
+    if (f && f.renderTodoLine) f.renderTodoLine(text, line);
+    else text.textContent = line;
+    row.appendChild(emoji);
+    row.appendChild(text);
+    return row;
   }
 
   var lastVersion = null;
@@ -221,8 +257,9 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     return Math.floor(secs / 86400) + 'd ago';
   }
 
-  // Every insertion below is textContent or createTextNode. Model-authored text
-  // (session names, option text) must never reach an HTML sink.
+  // Every insertion below is textContent or createTextNode, or the shared
+  // renderTodoLine, which uses DOM APIs only. Model-authored text (session
+  // names, option text) must never reach an HTML sink.
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -437,7 +474,10 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     // offer is a suggestion, so the user gets a second, deliberate act — and on a
     // phone a mis-tap no longer dispatches a turn.
     var stage = null;
-    (entry.options || []).forEach(function (optionText) {
+    (entry.options || []).filter(isTodo).forEach(function (line) {
+      options.appendChild(todoRow(line));
+    });
+    (entry.options || []).filter(function (o) { return !isTodo(o); }).forEach(function (optionText) {
       var btn = el('button', 'option', optionText);
       btn.type = 'button';
       buttons.push(btn);
@@ -668,6 +708,11 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     card.classList.add('stale');
     var opts = card.querySelectorAll('.option');
     for (var i = 0; i < opts.length; i++) { opts[i].disabled = true; }
+    // A stale todo's links go too; its text stays readable.
+    var links = card.querySelectorAll('.todo a');
+    for (var j = 0; j < links.length; j++) {
+      links[j].parentNode.replaceChild(document.createTextNode(links[j].textContent), links[j]);
+    }
     var head = card.querySelector('.card-head');
     if (head && !card.querySelector('.stale-note')) {
       head.appendChild(el('span', 'stale-note', 'moved on'));

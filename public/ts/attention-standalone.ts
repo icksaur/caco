@@ -7,6 +7,7 @@ import { withBase } from './base-path.js';
 import { sessionClick } from './router.js';
 import { isChatOnScreen } from './chat-seen.js';
 import { createAttentionOwner, mountEnableControl, pollPagerFeed, type OwnerWindow } from './attention-owner.js';
+import { firstPreviewOption } from './offer-todo.js';
 
 export function initStandaloneAttention(): void {
   const win = window as unknown as OwnerWindow;
@@ -26,7 +27,7 @@ export function initStandaloneAttention(): void {
     const waiting = (view as { waiting?: Array<{ sessionId?: unknown; options?: unknown }> }).waiting;
     owner.ingest('', '', view, sid => {
       const w = Array.isArray(waiting) ? waiting.find(x => x?.sessionId === sid) : undefined;
-      return Array.isArray(w?.options) && typeof w.options[0] === 'string' ? w.options[0] : undefined;
+      return firstPreviewOption(w?.options);
     }, feed);
   });
   const panel = document.querySelector<HTMLElement>('#sessionView .session-content');

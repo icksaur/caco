@@ -17,6 +17,9 @@
  * session.
  */
 
+import { randomUUID } from 'crypto';
+import { activityVersion } from './activity-version.js';
+
 /** Max events retained in the ring (older are evicted → `reset` for stale readers). */
 export const IDLE_RING_CAP = 1000;
 /** Hard cap on a single long-poll hold, so a socket never hangs unbounded. */
@@ -36,6 +39,9 @@ export interface IdleEvent {
   truncated: boolean;
   kind: string;
   correlationId?: string;
+  /** The session held a fresh pager offer when this idle was appended
+   *  (spec-portal-notifications). Present only when true. */
+  offered?: true;
 }
 
 export interface IdleReadResult {
@@ -65,13 +71,27 @@ interface Waiter {
 }
 
 export class IdleFeed {
+  /** Random per process: `seq` restarts with the process, so a reader keyed on
+   *  (epoch, seq) knows to rebaseline after a restart (spec-portal-notifications). */
+  readonly epoch = randomUUID();
   private ring: IdleEvent[] = [];
   private head = 0;
   private lastSeq = new Map<string, number>();
   private waiters = new Set<Waiter>();
 
-  /** Append one idle event; assigns the next global seq and wakes matching waiters. */
-  append(sessionId: string, response: string, kind: string, correlationId?: string): IdleEvent {
+  /** The newest assigned seq (0 before the first append). */
+  get headSeq(): number {
+    return this.head;
+  }
+
+  /** The newest `n` retained events, oldest first. */
+  recent(n: number): IdleEvent[] {
+    return n > 0 ? this.ring.slice(-n) : [];
+  }
+
+  /** Append one idle event; assigns the next global seq and wakes matching waiters.
+   *  Also bumps the pager's activity version so its long poll carries the event. */
+  append(sessionId: string, response: string, kind: string, correlationId?: string, offered = false): IdleEvent {
     const seq = ++this.head;
     this.lastSeq.set(sessionId, seq);
     const truncated = response.length > IDLE_RESPONSE_CAP;
@@ -83,9 +103,11 @@ export class IdleFeed {
       truncated,
       kind,
       ...(correlationId ? { correlationId } : {}),
+      ...(offered ? { offered: true as const } : {}),
     };
     this.ring.push(event);
     if (this.ring.length > IDLE_RING_CAP) this.ring.shift();
+    activityVersion.bump();
 
     for (const w of [...this.waiters]) {
       if (!w.session || w.session === sessionId) this.settle(w);

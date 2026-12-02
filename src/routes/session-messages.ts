@@ -40,6 +40,7 @@ import { onSessionIdle } from '../herd-runtime.js';
 import { handleSessionIdle, type IdleAuthorityCtx } from '../idle-authority.js';
 import { getLastAssistantMessage } from '../session-history.js';
 import { idleFeed } from '../idle-feed.js';
+import { needsTriage } from '../pager-view.js';
 import { emitTurnOutcome, emitTurnRetry } from '../turn-outcome.js';
 import { setTurnRoot, clearTurnRoot, setCommsGuardConfigProvider, resolveCommsGuardConfig } from '../comms-guard.js';
 import {
@@ -127,8 +128,17 @@ export function handleIdle(sessionId: string, ctx: IdleAuthorityCtx, correlation
     // by the feed.
     notifyExternalIdle: id => {
       void getLastAssistantMessage(id).then(response => {
-        const kind = getSessionMeta(id)?.kind ?? 'interactive';
-        idleFeed.append(id, response, kind, correlationId);
+        const meta = getSessionMeta(id);
+        const kind = meta?.kind ?? 'interactive';
+        // Read at append time (spec-portal-notifications): a later dismissal does
+        // not unsend a notification already shown.
+        const offered = !!meta && needsTriage({
+          sessionId: id, name: '', cwd: null, kind, isBusy: false,
+          orchestratedBy: meta.orchestratedBy, responseOptions: meta.responseOptions,
+          responseOptionsAt: meta.responseOptionsAt, pagerDismissedAt: meta.pagerDismissedAt,
+          lastIdleAt: meta.lastIdleAt,
+        }, Date.now());
+        idleFeed.append(id, response, kind, correlationId, offered);
       });
     },
   });

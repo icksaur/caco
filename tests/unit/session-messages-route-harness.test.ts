@@ -375,7 +375,7 @@ describe('session messages route harness', () => {
       return false;
     });
     handleIdle('s1', { needsObservation: true }, 'corr-1');
-    await vi.waitFor(() => { expect(routeMocks.idleFeedAppend).toHaveBeenCalledWith('s1', 'last response', 'interactive', 'corr-1'); });
+    await vi.waitFor(() => { expect(routeMocks.idleFeedAppend).toHaveBeenCalledWith('s1', 'last response', 'interactive', 'corr-1', false); });
     expect(routeMocks.maybeAutoContinue).toHaveBeenCalled();
     expect(routeMocks.broadcastEvent).toHaveBeenCalledWith('s1', { type: 'session.info', data: { message: 'continuing' } });
   });

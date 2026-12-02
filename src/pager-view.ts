@@ -110,6 +110,36 @@ export interface PagerWakeEntry {
   glyph?: string;
 }
 
+/** Max idle-feed events carried in one view (spec-portal-notifications). */
+export const PAGER_ATTENTION_EVENTS = 20;
+
+/** One idle-feed event as the notifier sees it: no response text crosses. */
+export interface PagerAttentionEvent {
+  seq: number;
+  sessionId: string;
+  name: string;
+  at: string;
+  offered: boolean;
+  glyph?: string;
+}
+
+export interface PagerAttention {
+  /** Random per server process; `seq` restarts with the process. */
+  epoch: string;
+  /** Idle-feed head seq at build time. */
+  head: number;
+  /** Newest last, at most PAGER_ATTENTION_EVENTS. */
+  events: PagerAttentionEvent[];
+}
+
+/** What `buildPagerView` needs to project the idle feed. */
+export interface PagerFeedInput {
+  instance: { id: string; name: string };
+  epoch: string;
+  head: number;
+  events: ReadonlyArray<{ seq: number; sessionId: string; idleAt: string; offered?: boolean }>;
+}
+
 export interface PagerView {
   version: number;
   busyCount: number;
@@ -117,6 +147,11 @@ export interface PagerView {
   waiting: PagerWaitingEntry[];
   waitingTruncated: boolean;
   wakes: PagerWakeEntry[];
+  /** This server's stable identity. Present when built with a feed. */
+  instance?: { id: string; name: string };
+  /** Server clock at build time, so event ages are computed on one clock. */
+  now?: string;
+  attention?: PagerAttention;
 }
 
 /** Epoch ms of a timestamp, or null when absent or unparseable. */
@@ -230,7 +265,9 @@ export function buildPagerView(
   version: number,
   now: number,
   titleOf: PagerTitleOf = nameOnly,
+  feed?: PagerFeedInput,
 ): PagerView {
+  const attention = feed ? projectAttention(feed, inputs, titleOf) : undefined;
   // Sessions staged in auto-archive are parked by the user: off the board,
   // the running rows and the wake list alike.
   inputs = inputs.filter(i => !i.archived);
@@ -263,7 +300,27 @@ export function buildPagerView(
       .filter((i): i is PagerSessionInput & { wake: WakeState } => !!i.wake)
       .map(i => wakeEntry(i, titleOf(i), shown.has(i.sessionId)))
       .sort((a, b) => Number(!!b.glyph) - Number(!!a.glyph) || compareWakes(a, b)),
+    ...(feed && attention ? { instance: { id: feed.instance.id, name: feed.instance.name }, now: new Date(now).toISOString(), attention } : {}),
   };
+}
+
+/** The last PAGER_ATTENTION_EVENTS idle-feed events, named like the board names
+ *  sessions. Archived sessions are still looked up: the event happened. */
+function projectAttention(feed: PagerFeedInput, inputs: PagerSessionInput[], titleOf: PagerTitleOf): PagerAttention {
+  const byId = new Map(inputs.map(i => [i.sessionId, i]));
+  const events = feed.events.slice(-PAGER_ATTENTION_EVENTS).map(e => {
+    const input = byId.get(e.sessionId);
+    const ev: PagerAttentionEvent = {
+      seq: e.seq,
+      sessionId: e.sessionId,
+      name: input ? titleOf(input) : PAGER_NO_SUMMARY,
+      at: e.idleAt,
+      offered: e.offered === true,
+    };
+    if (input && isGlyphFolder(input.folder)) ev.glyph = input.folder!.trim();
+    return ev;
+  });
+  return { epoch: feed.epoch, head: feed.head, events };
 }
 
 function wakeEntry(i: PagerSessionInput & { wake: WakeState }, name: string, waiting: boolean): PagerWakeEntry {

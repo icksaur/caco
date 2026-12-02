@@ -2,7 +2,7 @@
  * Pager route (spec-pager).
  *
  *   GET /api/pager?since=<version>&wait=<ms>
- *     → { version, busyCount, busy, waiting, waitingTruncated }
+ *     → { version, busyCount, busy, waiting, waitingTruncated, wakes, instance, now, attention }
  *
  * One endpoint for both the immediate read and the wait: `wait=0` (or absent)
  * answers now, `wait>0` holds until the board changes, the wait elapses, or the
@@ -16,6 +16,9 @@
 
 import { Router, Request, Response } from 'express';
 import { activityVersion } from '../activity-version.js';
+import { idleFeed } from '../idle-feed.js';
+import { getInstanceIdentity } from '../instance-identity.js';
+import { PAGER_ATTENTION_EVENTS, type PagerFeedInput } from '../pager-view.js';
 import { sessionManager } from '../session-manager.js';
 import { updateSessionMeta } from '../storage.js';
 
@@ -49,8 +52,13 @@ router.get('/pager', async (req: Request, res: Response) => {
   // Report the version as of the moment the snapshot is BUILT, not the one that
   // woke the waiter: a bump landing in between would otherwise be reported as
   // already-seen, and the client would not re-poll for it.
-  res.json(sessionManager.pagerView(activityVersion.version));
+  res.json(sessionManager.pagerView(activityVersion.version, pagerFeed()));
 });
+
+/** The idle feed as the pager carries it (spec-portal-notifications). */
+export function pagerFeed(): PagerFeedInput {
+  return { instance: getInstanceIdentity(), epoch: idleFeed.epoch, head: idleFeed.headSeq, events: idleFeed.recent(PAGER_ATTENTION_EVENTS) };
+}
 
 /**
  * POST /api/sessions/:sessionId/pager-dismiss

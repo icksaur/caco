@@ -34,7 +34,7 @@ import { builtinKey, cacoKey, type ToolKey } from './tool-key.js';
 import { lookupMcpKey, learnFromMetadata, keysForServer, allLearnedKeys, serversForKey, learnServerCorrelation, configKeyForServer, purgeServers, knownServers } from './tool-key-registry.js';
 import { recordObservedSizes, getToolSize } from './tool-size-store.js';
 import { estimateToolTokens } from './tool-size.js';
-import { buildPagerView, pagerTitle, type PagerSessionInput } from './pager-view.js';
+import { buildPagerView, pagerTitle, type PagerFeedInput, type PagerSessionInput } from './pager-view.js';
 import { AUTO_ARCHIVE_FOLDER } from './config.js';
 import { planSessionRemoval, type RemovalPlan } from './session-removal.js';
 import { activityVersion } from './activity-version.js';
@@ -1998,10 +1998,12 @@ export class SessionManager {
     return result;
   }
 
-  /** The current pager board, at the given version. */
-  pagerView(version: number): ReturnType<typeof buildPagerView> {
+  /** The current pager board, at the given version, with the idle feed's
+   *  attention projection when `feed` is given (spec-portal-notifications). */
+  pagerView(version: number, feed?: PagerFeedInput): ReturnType<typeof buildPagerView> {
     return buildPagerView(this.listForPager(), dispatchState.getActiveCount(), version, Date.now(),
-      i => pagerTitle(i.name, () => readSessionWorkspace(i.sessionId)?.summary, getSessionMeta(i.sessionId)?.autoName));
+      i => pagerTitle(i.name, () => readSessionWorkspace(i.sessionId)?.summary, getSessionMeta(i.sessionId)?.autoName),
+      feed);
   }
 
   snapshotSessionOrder(): void {

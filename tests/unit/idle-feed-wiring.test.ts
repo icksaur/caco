@@ -64,4 +64,28 @@ describe('idle-feed route wiring', () => {
     expect(r.events).toEqual([]);
     expect(getLastAssistantMessage).not.toHaveBeenCalled();
   });
+
+  it('records offered when the session holds a fresh offer at append (spec-portal-notifications A1)', async () => {
+    getSessionMeta.mockImplementation(() => ({ kind: 'interactive', responseOptions: ['Ship it'], responseOptionsAt: new Date().toISOString() }) as never);
+    try {
+      handleIdle(SID, { needsObservation: true });
+      await vi.waitFor(async () => {
+        const r = await idleFeed.read({ after: 0, wait: 0 });
+        expect(r.events).toHaveLength(1);
+        expect(r.events[0].offered).toBe(true);
+      });
+    } finally {
+      getSessionMeta.mockImplementation(() => ({ kind: 'interactive' }));
+    }
+  });
+
+  it('does not record offered without an offer', async () => {
+    handleIdle(SID, { needsObservation: true });
+    await vi.waitFor(async () => {
+      const r = await idleFeed.read({ after: 0, wait: 0 });
+      expect(r.events).toHaveLength(1);
+    });
+    const r = await idleFeed.read({ after: 0, wait: 0 });
+    expect(r.events[0]).not.toHaveProperty('offered');
+  });
 });

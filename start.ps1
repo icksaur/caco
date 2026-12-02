@@ -54,10 +54,30 @@ if (Test-Path "server.log") {
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+# Write startup facts to server.log BEFORE node runs, so a launch that hangs or
+# dies before Caco prints anything still leaves evidence (an empty log after an
+# autostart was undiagnosable). This script's own verdict is appended at the end
+# for the same reason: under the hidden autostart nobody sees Write-Host.
+function Write-StartLog([string]$msg) {
+    $line = "[start.ps1 $((Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffzzz'))] $msg"
+    Add-Content -LiteralPath "server.log" -Value $line -ErrorAction SilentlyContinue
+}
+
+# Launch node directly (the same command restart_server uses), not through npx:
+# npx adds an npm layer that can stall at boot (registry/config lookups).
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node) {
+    Write-StartLog "node not found on PATH"
+    Write-Host "[FAIL] node not found on PATH"
+    exit 1
+}
+Set-Content -LiteralPath "server.log" -Value "" -NoNewline
+Write-StartLog "launching: $node --import tsx server.ts (cwd $PSScriptRoot, port $Port, timeout ${StartTimeoutSec}s)"
+
 $launchedAt = [DateTime]::UtcNow
-# Start via cmd.exe (needed for npx batch file). cmd.exe lives as long as node,
-# so its exit is the server's exit.
-$proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "npx tsx server.ts > server.log 2>&1" `
+# Start via cmd.exe for the redirect. cmd.exe lives as long as node, so its exit
+# is the server's exit. Append, so the line above survives.
+$proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "`"`"$node`" --import tsx server.ts >> server.log 2>&1`"" `
     -WindowStyle Hidden -PassThru
 # Cache the handle now, or ExitCode can read as empty after the process exits.
 $null = $proc.Handle
@@ -97,6 +117,7 @@ for ($i = 0; $i -lt $StartTimeoutSec; $i++) {
 }
 
 if ($url) {
+    Write-StartLog "ready: $url"
     Write-Host "[OK] Caco ready: $url"
     exit 0
 }
@@ -104,6 +125,7 @@ if ($url) {
 if ($proc.HasExited) {
     Show-NewLog
     $code = $proc.ExitCode
+    Write-StartLog "node exited during startup (exit code $code)"
     Write-Host "[FAIL] Caco exited during startup (exit code $code); see server.log"
     if (-not $code) { $code = 1 }
     exit $code
@@ -113,5 +135,6 @@ if ($proc.HasExited) {
 # behind a failure the user has already been told about.
 & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
 Show-NewLog
+Write-StartLog "not ready after ${StartTimeoutSec}s; stopped pid $($proc.Id)"
 Write-Host "[FAIL] Caco was not ready after ${StartTimeoutSec}s and was stopped (set CACO_START_TIMEOUT_SEC to wait longer); see server.log"
 exit 1

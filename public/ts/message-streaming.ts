@@ -136,10 +136,12 @@ function handleEvent(event: SessionEvent): void {
           // undershoot. Defer past two frames so layout has settled, then snap
           // to the very bottom.
           requestAnimationFrame(() => requestAnimationFrame(() => followLatest()));
+          // The server's offer is authoritative: adopt it, including "none". A reply
+          // sent from another client (the pager) clears the offer server-side, and
+          // this page must drop its stale buttons too, not keep the last ones.
           void fetch(`/api/sessions/${sessionId}/state`).then(r => r.json()).then(d => {
-            if (d.responseOptions?.length) {
-              formStateStore.set({ options: d.responseOptions });
-            }
+            if (getActiveSessionId() !== sessionId) return;
+            formStateStore.set({ options: d.responseOptions?.length ? d.responseOptions : [] });
           }).catch(() => {});
         }
 

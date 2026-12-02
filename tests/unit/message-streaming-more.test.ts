@@ -310,6 +310,15 @@ describe('message-streaming additional controller coverage', () => {
     expect(ctx.mocks.pinToLatest).not.toHaveBeenCalled();
   });
 
+  it('clears stale buttons when the server has no offer (a reply sent from the pager)', async () => {
+    const ctx = await loadMessageStreaming();
+    ctx.module.initMessageStreaming();
+    ctx.mocks.fetch.mockResolvedValueOnce({ json: () => Promise.resolve({ responseOptions: [] as string[] }) });
+
+    ctx.eventCallback?.({ type: 'session.idle', data: {} });
+    await vi.waitFor(() => expect(ctx.mocks.formStateSet).toHaveBeenCalledWith({ options: [] }));
+  });
+
   it('suppresses the completion notification for an idle the server will auto-continue', async () => {
     const ctx = await loadMessageStreaming();
     ctx.module.initMessageStreaming();

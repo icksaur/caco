@@ -217,6 +217,36 @@ To triage several machines on one board, use the merged pager in the [Portal](#p
   *does* raise a card — work that finished overnight with nobody watching is the case the
   pager exists for. Every running session shows a row regardless.
 
+### Desktop notifications
+
+Caco raises a desktop notification when any session on any machine needs you: a turn
+you started ends, or a wake writes a new offer. It fires for exactly the idles that set
+the unobserved dot; quiet wakes, herd children, delegates and auto-continue idles never
+notify. See [docs/spec-portal-notifications.md](docs/spec-portal-notifications.md).
+
+- **Turn it on** with **Enable desktop notifications** at the foot of the session panel,
+  in the pager header, or **Notify** in the portal sidebar. The browser asks only when
+  you click it. Pages inside the portal's frames never ask and never notify.
+- **One notification per event.** The top-level page (the portal, or a standalone main
+  page or pager) owns notifications for what it shows: in the portal, every instance.
+  Tabs of the same origin claim each event so only one shows it. A loaded page,
+  a reconnect or a restarted instance never replays old events, and events older than
+  10 minutes are skipped. A burst of more than 3 becomes one summary.
+- **What it says.** The session name (pin first), plus the machine when the portal has
+  more than one, and `Waiting on you` (it made an offer) or `Reply ready`. Offer text is
+  shown only if you tick **show offer text in notifications** (notifications can appear
+  on the lock screen). Nothing is raised for a session you are looking at.
+- **Click** to go there: in the portal it switches to that instance and opens the
+  session (waiting for the frame to load if needed); standalone it opens the session.
+  A summary opens the pager.
+- **The dot waits until you see it.** A session finishing in a hidden tab or an
+  inactive portal frame keeps its unobserved dot until the chat is visible and focused.
+- **Trust.** Names in a notification come from the instance that owns the session and
+  are shown as plain text, length-capped, with control and bidirectional formatting
+  characters removed. A portal already trusts the frontends of the instances it loads
+  through its proxy; notifications do not change that boundary. Older instances that do
+  not send notification data simply raise none until they are updated.
+
 ### Session wakes
 
 A session can ask to be woken later with the always-available `caco_wake` tool,

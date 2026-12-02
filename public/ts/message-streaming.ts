@@ -22,8 +22,7 @@ import { showToast } from './toast.js';
 import { getAndClearPendingAppletState, getNavigationContext } from './applet-runtime.js';
 import { isTerminalEvent } from './terminal-events.js';
 import { hasInserter } from './dom-regions.js';
-import { notifySessionComplete } from './notifications.js';
-import { markSessionObserved } from './session-observed.js';
+import { observeWhenSeen } from './chat-seen.js';
 import { ChatRegion, regions, CONTENT_EVENTS } from './dom-regions.js';
 import { sessionTracker } from './session-state-tracker.js';
 import { adHocBar } from './adhoc-bar.js';
@@ -123,13 +122,8 @@ function handleEvent(event: SessionEvent): void {
         sessionTracker.setBusy(sessionId, false);
         
         if (eventType === 'session.idle') {
-          void markSessionObserved(sessionId);
+          observeWhenSeen(sessionId);
           adHocBar.clearSession(sessionId);
-          // Skip the completion notification for a spurious idle that the server
-          // is about to supersede with an auto-continuation (caco_enable_tools).
-          if (!data.willAutoContinue) {
-            notifySessionComplete(sessionTracker.getIntent(sessionId) || '');
-          }
           chatView.getChattingForm()?.resetSteerCount();
           // Final settle-scroll: the last streaming event scrolled before the
           // assistant message's markdown/code finished reflowing, so it can

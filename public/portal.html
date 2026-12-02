@@ -137,6 +137,12 @@ html, body { height: 100%; background: #1a1a1a; color: #d4d4d4; font-family: -ap
 }
 .pager-count.show { display: block; }
 
+/* Desktop notification permission (spec-portal-notifications): top-level chrome only. */
+.notify-enable { width: 48px; display: flex; justify-content: center; margin-bottom: 4px; }
+.notify-enable-btn { width: 44px; background: none; border: 1px solid #3a3a3a; border-radius: 6px; color: #9cc3e0; font-size: 9px; padding: 4px 0; cursor: pointer; }
+.notify-enable-btn:hover { background: #2a2a2a; }
+.notify-note { font-size: 8px; color: #777; text-align: center; }
+
 .main { flex: 1; position: relative; }
 .main iframe {
   position: absolute;
@@ -164,6 +170,7 @@ html, body { height: 100%; background: #1a1a1a; color: #d4d4d4; font-family: -ap
   <div class="sidebar" id="sidebar">
     <div class="pager-btn" id="pagerBtn" title="Pager: waiting work from every instance">PG<span class="pager-count" id="pagerCount"></span></div>
     <div class="spacer"></div>
+    <div id="notifyCtl"></div>
     <div class="add-btn" id="addBtn" title="Add Caco instance">+</div>
   </div>
   <div class="main" id="main">
@@ -184,6 +191,10 @@ var peerTimers = {};
 var longPressTimer = null;
 var pendingDrag = null;
 var transferring = false;
+// Per peer id: the frame reported caco:frameReady, and the session it has open
+// (spec-portal-notifications: navigation queue and notification suppression).
+var frameReady = {};
+var frameSession = {};
 
 function loadPeers() {
   try { peers = JSON.parse(localStorage.getItem(PEERS_KEY)) || []; } catch { peers = []; }
@@ -235,6 +246,8 @@ function repointFrame(peer) {
   if (!f || f.getAttribute('src') === frameUrl(peer)) return;
   // The old document's status no longer applies; the new one must report in.
   delete peerStatus[peer.url];
+  delete frameReady[peer.id];
+  delete frameSession[peer.id];
   f.src = frameUrl(peer);
   startOfflineTimer(peer);
 }
@@ -426,8 +439,19 @@ function switchTo(peerId) {
   document.querySelectorAll('.main iframe').forEach(function(f) {
     f.classList.toggle('active', f.id === 'frame-' + peerId);
   });
+  peers.forEach(postFrameActive);
   
   renderSidebar();
+}
+
+// Tell a frame whether it is the one on screen, so it marks a session observed
+// only when its chat is actually seen.
+function postFrameActive(peer) {
+  var f = document.getElementById('frame-' + peer.id);
+  var origin = frameOrigin(peer);
+  if (f && f.contentWindow && origin) {
+    f.contentWindow.postMessage({ type: 'caco:frameActive', active: peer.id === activePeerId }, origin);
+  }
 }
 
 function addPeer() {
@@ -479,6 +503,8 @@ function removePeerLocally(peerId) {
   
   var frame = document.getElementById('frame-' + peerId);
   if (frame) frame.remove();
+  delete frameReady[peerId];
+  delete frameSession[peerId];
   
   if (activePeerId === peerId) {
     activePeerId = peers[0]?.id || null;
@@ -605,6 +631,25 @@ window.addEventListener('message', function(e) {
     }
     return;
   }
+  if (e.data.type === 'caco:frameReady') {
+    if (!sender) return;
+    frameReady[sender.id] = true;
+    postFrameActive(sender);
+    if (window.cacoPortalNav) window.cacoPortalNav.onReady(sender.id);
+    return;
+  }
+  if (e.data.type === 'caco:navigated') {
+    if (!sender || typeof e.data.sessionId !== 'string') return;
+    if (window.cacoPortalNav) window.cacoPortalNav.onAck(sender.id, e.data.sessionId);
+    return;
+  }
+  if (e.data.type === 'caco:frameSession') {
+    if (!sender) return;
+    var sid = e.data.sessionId;
+    if (typeof sid === 'string' && sid.length <= 128) frameSession[sender.id] = sid;
+    else delete frameSession[sender.id];
+    return;
+  }
   
   if (e.data.type !== 'caco:status') return;
   var peer = sender;
@@ -638,12 +683,26 @@ window.cacoPortal = {
     return f && f.contentWindow ? f.contentWindow : null;
   },
   openSession: function(peerId, sessionId) {
+    // Queued until the frame is ready, with an ack and one retry (portal-nav.ts).
+    if (window.cacoPortalNav) { window.cacoPortalNav.open(peerId, sessionId); return; }
     var peer = peers.find(function(p) { return p.id === peerId; });
     var origin = peer && frameOrigin(peer);
     if (!peer || !origin) return;
     var frame = ensureIframe(peer);
     switchTo(peer.id);
     if (frame.contentWindow) frame.contentWindow.postMessage({ type: 'caco:navigateSession', sessionId: sessionId }, origin);
+  },
+  showPeer: function(peerId) {
+    var peer = peers.find(function(p) { return p.id === peerId; });
+    if (!peer || !frameOrigin(peer)) return false;
+    ensureIframe(peer);
+    switchTo(peer.id);
+    return true;
+  },
+  showPager: function() { switchTo(PAGER_ID); },
+  isFrameReady: function(peerId) { return !!frameReady[peerId]; },
+  isShowing: function(peerId, sessionId) {
+    return activePeerId === peerId && frameSession[peerId] === sessionId;
   },
   setPagerCount: function(n) {
     var el = document.getElementById('pagerCount');

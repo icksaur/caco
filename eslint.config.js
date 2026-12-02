@@ -220,6 +220,8 @@ export default [
       'public/portal-pager.js.map',
       'public/pager-filter.js',
       'public/pager-filter.js.map',
+      'public/attention.js',
+      'public/attention.js.map',
       'applets/**',
       'tests/api.test.ts' // Integration test using node:test, not vitest
     ]

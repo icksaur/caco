@@ -41,7 +41,6 @@ vi.mock('../../public/ts/dom-regions.js', () => ({
   regions: { chat: { clear: vi.fn() } },
   CONTENT_EVENTS: [],
 }));
-vi.mock('../../public/ts/notifications.js', () => ({ notifySessionComplete: vi.fn() }));
 vi.mock('../../public/ts/session-observed.js', () => ({ markSessionObserved: vi.fn() }));
 vi.mock('../../public/ts/session-state-tracker.js', () => ({ sessionTracker }));
 vi.mock('../../public/ts/adhoc-bar.js', () => ({ adHocBar: { activateSession: vi.fn() } }));

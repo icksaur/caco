@@ -8,6 +8,8 @@
  */
 import { BRIDGE, isValidSessionId, originOf, type ActionResult } from './pager-bridge.js';
 import { isGlyphFolder } from './glyph-folder.js';
+import { createAttentionOwner, mountEnableControl, pageIsAttended, type OwnerWindow } from './attention-owner.js';
+import { createNavQueue, type NavQueue } from './portal-nav.js';
 
 export const WATCH_EVERY_MS = 15_000;
 export const STALE_MS = 30_000;
@@ -180,6 +182,9 @@ export interface PortalPagerDeps {
   clearTimer?: (h: unknown) => void;
   setRepeat?: (fn: () => void, ms: number) => unknown;
   onChange?: (view: MergedView) => void;
+  /** Every accepted view, raw and parsed, for the attention notifier
+   *  (spec-portal-notifications): it validates `instance` / `attention` itself. */
+  onView?: (peer: PortalPeer, raw: unknown, view: PagerView) => void;
 }
 
 export interface PortalPager {
@@ -259,6 +264,7 @@ export function createPortalPager(deps: PortalPagerDeps): PortalPager {
       if (!view) return;
       const r = record(peer.id);
       r.view = view; r.lastSeen = now(); r.refused = false;
+      try { deps.onView?.(peer, d.view, view); } catch { /* the board must not depend on notifications */ }
       emit();
       return;
     }
@@ -322,13 +328,43 @@ interface PortalHost {
   getFrameWindow(peerId: string): Window | null;
   openSession(peerId: string, sessionId: string): void;
   setPagerCount?(n: number): void;
+  /** Ensure the peer's frame and switch to it (or to the pager tab). */
+  showPeer?(peerId: string): boolean;
+  showPager?(): void;
+  isFrameReady?(peerId: string): boolean;
+  /** The portal shows this peer and its frame reported this session as open. */
+  isShowing?(peerId: string, sessionId: string): boolean;
 }
 
 // Browser bootstrap: portal.html defines window.cacoPortal before this module runs.
-const g = globalThis as unknown as { window?: Window & { cacoPortal?: PortalHost; cacoPortalPager?: PortalPager } };
+const g = globalThis as unknown as { window?: Window & { cacoPortal?: PortalHost; cacoPortalPager?: PortalPager; cacoPortalNav?: NavQueue } };
 const host = g.window?.cacoPortal;
 if (g.window && host) {
   const w = g.window;
+  const nav = createNavQueue({
+    show: id => host.showPeer?.(id) ?? false,
+    isReady: id => host.isFrameReady?.(id) ?? true,
+    post: (id, msg) => {
+      const peer = host.getPeers().find(p => p.id === id);
+      const origin = peer ? frameOriginOf(peer) : null;
+      const target = host.getFrameWindow(id);
+      if (origin && target) target.postMessage(msg, origin);
+    },
+  });
+  w.cacoPortalNav = nav;
+  // The portal top window is the one notification owner for every frame.
+  const owner = createAttentionOwner({
+    win: w as unknown as OwnerWindow,
+    machines: () => host.getPeers().length,
+    isShowing: (peerId, sessionId) => pageIsAttended(w.document) && !!host.isShowing?.(peerId, sessionId),
+    icon: '/caco.png',
+    navigate: alert => {
+      if (alert.kind === 'event') nav.open(alert.route, alert.sessionId);
+      else host.showPager?.();
+    },
+  });
+  const ctl = w.document.getElementById('notifyCtl');
+  if (ctl) mountEnableControl(ctl, w as unknown as OwnerWindow, { compact: true });
   const pager = createPortalPager({
     getPeers: () => host.getPeers(),
     getFrameWindow: id => host.getFrameWindow(id),
@@ -336,6 +372,8 @@ if (g.window && host) {
     portalOrigin: w.location.origin,
     setRepeat: (fn, ms) => setInterval(fn, ms),
     onChange: v => host.setPagerCount?.(v.waiting.length),
+    onView: (peer, raw, view) => owner?.ingest(peer.id, peer.name, raw,
+      sid => view.waiting.find(x => x.sessionId === sid)?.options[0]),
   });
   w.cacoPortalPager = pager;
   w.addEventListener('message', e => pager.handleMessage(e));

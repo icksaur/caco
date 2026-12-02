@@ -148,6 +148,23 @@ function setup() {
   return { pager, frames, openSession, advance, view };
 }
 
+describe('createPortalPager attention feed (spec-portal-notifications)', () => {
+  it('hands each accepted view, raw and parsed, to onView with its peer; rejects never reach it', () => {
+    const hub = 'https://laptop.devtunnels.ms';
+    const proxied: PortalPeer[] = [{ id: 'p1', url: 'http://localhost:53001', name: 'one', frameOrigin: hub }];
+    const frame = { postMessage: vi.fn() };
+    const onView = vi.fn(() => { throw new Error('a notifier failure must not break the board'); });
+    const pager = createPortalPager({ getPeers: () => proxied, getFrameWindow: () => frame, openSession: vi.fn(), portalOrigin: hub, setTimer: () => 0, clearTimer: () => {}, onView });
+    const raw = { busy: [], waiting: [waiting('s1', '2026-01-01T00:00:00Z')], instance: { id: 'abc', name: 'one' }, attention: { epoch: 'e', head: 0, events: [] } };
+    pager.handleMessage({ origin: hub, source: frame, data: { type: BRIDGE.VIEW, view: raw } });
+    expect(onView).toHaveBeenCalledWith(proxied[0], raw, expect.objectContaining({ waiting: [expect.objectContaining({ sessionId: 's1' })] }));
+    expect(pager.current().waiting).toHaveLength(1);
+    pager.handleMessage({ origin: hub, source: {}, data: { type: BRIDGE.VIEW, view: raw } });
+    pager.handleMessage({ origin: hub, source: frame, data: { type: BRIDGE.VIEW, view: { busy: 'x' } } });
+    expect(onView).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('createPortalPager with proxied frames (spec-portal-single-port A8)', () => {
   it('uses frameOrigin to watch, act and accept, telling frames apart by window', async () => {
     const hub = 'https://laptop.devtunnels.ms';

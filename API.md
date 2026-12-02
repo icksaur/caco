@@ -877,7 +877,8 @@ Returns:
       "response": "final assistant message text",
       "truncated": false,
       "kind": "interactive",
-      "correlationId": "uuid (present when the dispatch had one)"
+      "correlationId": "uuid (present when the dispatch had one)",
+      "offered": "true (present only when the session held a fresh pager offer)"
     }
   ],
   "reset": false
@@ -938,9 +939,29 @@ Returns:
       "lastResult": "ok",
       "waiting": true
     }
-  ]
+  ],
+  "instance": { "id": "11111111-2222-3333-4444-555555555555", "name": "laptop" },
+  "now": "2026-08-03T10:00:05.000Z",
+  "attention": {
+    "epoch": "6f0c2c1e-0d7a-4c55-9a47-2b7f3f6e1a10",
+    "head": 42,
+    "events": [
+      { "seq": 42, "sessionId": "uuid", "name": "SSG", "at": "2026-08-03T10:00:00.000Z", "offered": true, "glyph": "📌" }
+    ]
+  }
 }
 ```
+
+`instance`, `now` and `attention` feed desktop notifications
+(docs/spec-portal-notifications.md). `instance` is the server's stable identity.
+`attention` projects the idle feed (`GET /api/idle`): the last 20 events, newest
+last, with no response text. `epoch` is random per server process and `seq`
+restarts with it, so a client keyed on `(instance.id, epoch, seq)` rebaselines
+after a restart. `head` is the feed's newest `seq`. `offered` is true when the
+session held a fresh pager offer when the event was appended. `glyph` is the pin,
+when the session has one. `now` is the server clock, so event ages are computed on
+one clock. Every idle-feed append bumps `version`, so a parked request wakes on it.
+Older servers omit these three fields.
 
 **Always a full snapshot**, never a delta — so a missed update costs at most 10s of
 staleness and can never leave a client's board wrong. `waiting` is capped at 50

@@ -97,6 +97,9 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 .wake-line.error { color: #e66; }
 .wake-note { font-size: 14px; color: #bbb; margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
 .tag { font-size: 12px; color: #ddb; background: #3a3420; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.notify-enable { font-size: 13px; color: #888; }
+.notify-enable-btn { background: none; border: 1px solid #007acc; color: #cfe6f5; border-radius: 6px; padding: 5px 12px; font-size: 13px; font-family: inherit; cursor: pointer; }
+.notify-text-opt { cursor: pointer; }
 </style>
 </head>
 <body>
@@ -111,6 +114,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 </div>
 
 <script src="pager-filter.js"></script>
+<script src="attention.js"></script>
 <script>
 (function () {
   'use strict';
@@ -145,6 +149,28 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
   }
   var wakesEl = document.getElementById('wakes');
   var connEl = document.getElementById('conn');
+
+  // Standalone in a top window this page owns desktop notifications for this
+  // instance (spec-portal-notifications); embedded, it never touches them.
+  var attention = null;
+  if (!portalMode && window.top === window && window.cacoAttention) {
+    attention = window.cacoAttention.createAttentionOwner({
+      win: window,
+      icon: 'caco.png',
+      navigate: function (alert) {
+        if (alert.kind !== 'event') return;
+        window.location.href = (window.CACO_BASE || '/') + '?session=' + encodeURIComponent(alert.sessionId);
+      },
+    });
+    window.cacoAttention.mountEnableControl(document.querySelector('header'), window);
+  }
+
+  function offerTextOf(view) {
+    return function (sessionId) {
+      var w = (view.waiting || []).filter(function (x) { return x.sessionId === sessionId; })[0];
+      return w && w.options && typeof w.options[0] === 'string' ? w.options[0] : undefined;
+    };
+  }
 
   var lastVersion = null;
   var backoffMs = 1000;
@@ -741,6 +767,8 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
         lastVersion = view.version;
         backoffMs = 1000;
         setConn('live', false);
+        // Fed from the fetch, not from rendering: a held board must not delay it.
+        if (attention) attention.ingest('', '', view, offerTextOf(view));
         render(view);
         polling = false;
         if (madeProgress || immediate) poll(false);

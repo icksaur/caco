@@ -28,7 +28,6 @@ interface LoadResult {
     regionsChatClear: ReturnType<typeof vi.fn>;
     showToast: ReturnType<typeof vi.fn>;
     markSessionObserved: ReturnType<typeof vi.fn>;
-    notifySessionComplete: ReturnType<typeof vi.fn>;
     clearSession: ReturnType<typeof vi.fn>;
     dropCachedTranscript: ReturnType<typeof vi.fn>;
     onEventDisposer: ReturnType<typeof vi.fn>;
@@ -63,7 +62,6 @@ async function loadMessageStreaming(): Promise<LoadResult> {
   const getIntent = vi.fn(() => 'answering');
   const showToast = vi.fn();
   const markSessionObserved = vi.fn();
-  const notifySessionComplete = vi.fn();
   const clearSession = vi.fn();
   const dropCachedTranscript = vi.fn();
   const followLatest = vi.fn();
@@ -139,8 +137,7 @@ async function loadMessageStreaming(): Promise<LoadResult> {
     regions: { chat: { clear: regionsChatClear } },
     CONTENT_EVENTS: new Set(['assistant.message', 'user.message']),
   }));
-  vi.doMock('../../public/ts/notifications.js', () => ({ notifySessionComplete }));
-  vi.doMock('../../public/ts/session-observed.js', () => ({ markSessionObserved }));
+  vi.doMock('../../public/ts/chat-seen.js', () => ({ observeWhenSeen: markSessionObserved }));
   vi.doMock('../../public/ts/session-state-tracker.js', () => ({
     sessionTracker: {
       setBusy: sessionSetBusy,
@@ -189,7 +186,6 @@ async function loadMessageStreaming(): Promise<LoadResult> {
       regionsChatClear,
       showToast,
       markSessionObserved,
-      notifySessionComplete,
       clearSession,
       dropCachedTranscript,
       onEventDisposer,
@@ -304,7 +300,6 @@ describe('message-streaming additional controller coverage', () => {
     expect(ctx.mocks.sessionSetBusy).toHaveBeenCalledWith('sess-1', false);
     expect(ctx.mocks.markSessionObserved).toHaveBeenCalledWith('sess-1');
     expect(ctx.mocks.clearSession).toHaveBeenCalledWith('sess-1');
-    expect(ctx.mocks.notifySessionComplete).toHaveBeenCalledWith('answering');
     expect(ctx.mocks.fetch).toHaveBeenCalledWith('/api/sessions/sess-1/state');
     expect(ctx.mocks.followLatest).toHaveBeenCalled();
     expect(ctx.mocks.pinToLatest).not.toHaveBeenCalled();
@@ -319,16 +314,13 @@ describe('message-streaming additional controller coverage', () => {
     await vi.waitFor(() => expect(ctx.mocks.formStateSet).toHaveBeenCalledWith({ options: [] }));
   });
 
-  it('suppresses the completion notification for an idle the server will auto-continue', async () => {
+  it('settles an idle the server will auto-continue like any other idle', async () => {
     const ctx = await loadMessageStreaming();
     ctx.module.initMessageStreaming();
 
     ctx.eventCallback?.({ type: 'session.idle', data: { willAutoContinue: true } });
     await vi.waitFor(() => expect(ctx.mocks.formStateSet).toHaveBeenCalledWith({ options: ['Retry'] }));
 
-    expect(ctx.mocks.notifySessionComplete).not.toHaveBeenCalled();
-    // Every other idle side-effect must still run — the annotation suppresses
-    // the notification only, not the settle.
     expect(ctx.mocks.sessionSetBusy).toHaveBeenCalledWith('sess-1', false);
     expect(ctx.mocks.markSessionObserved).toHaveBeenCalledWith('sess-1');
     expect(ctx.mocks.clearSession).toHaveBeenCalledWith('sess-1');

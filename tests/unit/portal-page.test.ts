@@ -123,3 +123,64 @@ describe('portal frames through the hub proxy', () => {
     expect(calls.some(c => c.url.endsWith('/export'))).toBe(false);
   });
 });
+
+describe('portal notifications plumbing (spec-portal-notifications A6, A7)', () => {
+  type Host = {
+    openSession(p: string, s: string): void; showPeer(p: string): boolean; isFrameReady(p: string): boolean;
+    isShowing(p: string, s: string): boolean;
+  };
+  const hostOf = (w: unknown) => (w as { cacoPortal: Host }).cacoPortal;
+
+  it('tracks frame readiness, answers with frame activity, and forwards to the nav queue', async () => {
+    const { w, frame, post } = await loadPortal();
+    const one = frame('one');
+    const nav = { open: vi.fn(), onReady: vi.fn(), onAck: vi.fn() };
+    (w as unknown as { cacoPortalNav: unknown }).cacoPortalNav = nav;
+    const spy = vi.spyOn(one.el.contentWindow!, 'postMessage');
+    expect(hostOf(w).isFrameReady(one.id)).toBe(false);
+    post(one.el.contentWindow, { type: 'caco:frameReady' });
+    expect(hostOf(w).isFrameReady(one.id)).toBe(true);
+    expect(nav.onReady).toHaveBeenCalledWith(one.id);
+    expect(spy).toHaveBeenCalledWith({ type: 'caco:frameActive', active: expect.any(Boolean) }, HUB);
+    post(one.el.contentWindow, { type: 'caco:navigated', sessionId: 's1' });
+    expect(nav.onAck).toHaveBeenCalledWith(one.id, 's1');
+    post({}, { type: 'caco:frameReady' });
+    expect(nav.onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('openSession goes through the nav queue when it is loaded', async () => {
+    const { w, frame } = await loadPortal();
+    const nav = { open: vi.fn(), onReady: vi.fn(), onAck: vi.fn() };
+    (w as unknown as { cacoPortalNav: unknown }).cacoPortalNav = nav;
+    const two = frame('two');
+    const spy = vi.spyOn(two.el.contentWindow!, 'postMessage');
+    hostOf(w).openSession(two.id, 's7');
+    expect(nav.open).toHaveBeenCalledWith(two.id, 's7');
+    expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'caco:navigateSession' }), expect.anything());
+  });
+
+  it('switching tells each frame whether it is active', async () => {
+    const { w, frame } = await loadPortal();
+    const one = frame('one');
+    const two = frame('two');
+    const s1 = vi.spyOn(one.el.contentWindow!, 'postMessage');
+    const s2 = vi.spyOn(two.el.contentWindow!, 'postMessage');
+    expect(hostOf(w).showPeer(two.id)).toBe(true);
+    expect(s1).toHaveBeenCalledWith({ type: 'caco:frameActive', active: false }, HUB);
+    expect(s2).toHaveBeenCalledWith({ type: 'caco:frameActive', active: true }, HUB);
+    expect(hostOf(w).showPeer('nope')).toBe(false);
+  });
+
+  it('an inactive frame is not "showing" its open session, so it still notifies', async () => {
+    const { w, frame, post } = await loadPortal();
+    const one = frame('one');
+    const two = frame('two');
+    post(one.el.contentWindow, { type: 'caco:frameSession', sessionId: 's1' });
+    hostOf(w).showPeer(two.id);
+    expect(hostOf(w).isShowing(one.id, 's1')).toBe(false);
+    hostOf(w).showPeer(one.id);
+    expect(hostOf(w).isShowing(one.id, 's1')).toBe(true);
+    post(one.el.contentWindow, { type: 'caco:frameSession', sessionId: null });
+    expect(hostOf(w).isShowing(one.id, 's1')).toBe(false);
+  });
+});

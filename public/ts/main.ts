@@ -24,7 +24,6 @@ import { initHostnameHash } from './hostname-hash.js';
 import { initRouter, toggleSessions, toggleApplet, sessionClick } from './router.js';
 import { registerCommand } from './command-registry.js';
 import { initPanelResizer } from './panel-resizer.js';
-import { initNotifications } from './notifications.js';
 import { initTerminalPanel } from './terminal-panel.js';
 import { loadClientExtensions, reloadExtension } from './extension-loader.js';
 import { onGlobalEvent } from './websocket.js';
@@ -33,6 +32,10 @@ import { initUsageDisplays, refreshUsageDisplays } from './usage-display.js';
 import { getPanelState } from './panel-state.js';
 import { bindPanelStateToDom, readPanelStateFromDom } from './panel-dom-binder.js';
 import { installPagerBridge } from './pager-bridge.js';
+import { initPortalFrame } from './portal-frame.js';
+import { setFrameActive } from './chat-seen.js';
+import { getActiveSessionId, onActiveSessionChange } from './app-state.js';
+import { initStandaloneAttention } from './attention-standalone.js';
 
 declare global {
   interface Window {
@@ -146,7 +149,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initAppletRuntime();
     
     initPanelResizer();
-    initNotifications();
+    initStandaloneAttention();
     initTerminalPanel();
     
     // Initialize session panel (subscribe to WS session state events)
@@ -263,13 +266,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   
-  // Cross-iframe navigation: portal sends caco:navigateSession to switch sessions
-  window.addEventListener('message', (e) => {
-    // Only the embedding portal may navigate this page; sibling frames can share its origin.
-    if (e.source !== window.parent || window.parent === window) return;
-    if (e.data?.type === 'caco:navigateSession' && e.data.sessionId) {
-      void sessionClick(e.data.sessionId);
-    }
+  // Portal frame protocol (spec-portal-notifications): navigation with ready and
+  // ack, frame activity for observation, and the open session for suppression.
+  const portalFrame = initPortalFrame({
+    win: window,
+    allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
+    navigate: sessionId => { void sessionClick(sessionId); },
+    setFrameActive,
+    activeSessionId: getActiveSessionId,
+    onActiveSessionChange,
   });
 
 
@@ -301,7 +306,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Determine which session to load: URL param takes priority over preferences
   const targetSessionId = sessionParam || prefs?.lastSessionId;
   
-  if (targetSessionId) {
+  if (portalFrame?.navigated()) {
+    // A portal navigation (e.g. a notification click) arrived during startup;
+    // restoring the last session now would override it.
+    if (hasAppletParam) await loadAppletFromUrl();
+  } else if (targetSessionId) {
     const { chatView } = await import('./chat-view-controller.js');
     await chatView.activateSession(targetSessionId);
     

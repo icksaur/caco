@@ -26,6 +26,8 @@ public/portal-pager.js
 public/portal-pager.js.map
 public/pager-filter.js
 public/pager-filter.js.map
+public/attention.js
+public/attention.js.map
 
 # Misc
 *.swp

@@ -33,8 +33,7 @@ import { getPanelState } from './panel-state.js';
 import { bindPanelStateToDom, readPanelStateFromDom } from './panel-dom-binder.js';
 import { installPagerBridge } from './pager-bridge.js';
 import { initPortalFrame } from './portal-frame.js';
-import { setFrameActive } from './chat-seen.js';
-import { getActiveSessionId, onActiveSessionChange } from './app-state.js';
+import { setFrameActive, shownSessionId, onShownSessionChange } from './chat-seen.js';
 import { initStandaloneAttention } from './attention-standalone.js';
 
 declare global {
@@ -273,8 +272,8 @@ document.addEventListener('DOMContentLoaded', () => {
     allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
     navigate: sessionId => { void sessionClick(sessionId); },
     setFrameActive,
-    activeSessionId: getActiveSessionId,
-    onActiveSessionChange,
+    shownSessionId,
+    onShownSessionChange,
   });
 
 

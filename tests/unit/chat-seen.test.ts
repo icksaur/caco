@@ -9,9 +9,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const markSessionObserved = vi.hoisted(() => vi.fn(async () => {}));
 const active = vi.hoisted(() => ({ id: 's1' as string | null }));
 vi.mock('../../public/ts/session-observed.js', () => ({ markSessionObserved }));
-vi.mock('../../public/ts/app-state.js', () => ({ getActiveSessionId: () => active.id }));
+vi.mock('../../public/ts/app-state.js', () => ({ getActiveSessionId: () => active.id, onActiveSessionChange: () => () => {} }));
 
-import { observeWhenSeen, setFrameActive, isChatSeen, _resetChatSeenForTest } from '../../public/ts/chat-seen.js';
+import { observeWhenSeen, setFrameActive, isChatSeen, isChatOnScreen, shownSessionId, onShownSessionChange, _resetChatSeenForTest } from '../../public/ts/chat-seen.js';
 
 let visibility = 'visible';
 let focused = true;
@@ -22,6 +22,7 @@ beforeEach(() => {
   active.id = 's1';
   visibility = 'visible';
   focused = true;
+  document.body.innerHTML = '';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState);
   vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
 });
@@ -83,5 +84,67 @@ describe('inside the portal', () => {
     setFrameActive(true);
     observeWhenSeen('s1');
     expect(markSessionObserved).toHaveBeenCalledWith('s1');
+  });
+
+  it('the active frame counts as seen without its own focus (the portal folds focus in)', () => {
+    focused = false;
+    setFrameActive(true);
+    expect(isChatOnScreen('s1')).toBe(true);
+    setFrameActive(false);
+    expect(isChatOnScreen('s1')).toBe(false);
+  });
+});
+
+/** The index.html layout around the chat, as the picker and applet hide it. */
+function layout(): { panel: HTMLElement; chat: HTMLElement; picker: HTMLElement; applet: HTMLElement } {
+  document.body.innerHTML =
+    '<div class="work-area"><div id="sessionView" class="session-panel hidden"></div>' +
+    '<div id="chatPanel" class="chat-panel"><div id="chat"></div></div>' +
+    '<div id="appletPanel" class="applet-panel hidden"></div></div>';
+  const $ = (id: string) => document.getElementById(id)!;
+  return { panel: $('chatPanel'), chat: $('chat'), picker: $('sessionView'), applet: $('appletPanel') };
+}
+
+describe('the chat must be rendered, not just active', () => {
+  it('a picker covering the chat (narrow layout) keeps the dot and lets the alert through, then flushes when shown', async () => {
+    const { panel, picker } = layout();
+    picker.classList.remove('hidden');
+    // style.css hides .chat-panel while the picker is open on a narrow screen.
+    panel.style.display = 'none';
+    expect(isChatOnScreen('s1')).toBe(false);
+    expect(shownSessionId()).toBeNull();
+    observeWhenSeen('s1');
+    expect(markSessionObserved).not.toHaveBeenCalled();
+    picker.classList.add('hidden');
+    panel.style.display = '';
+    await Promise.resolve();
+    expect(markSessionObserved).toHaveBeenCalledWith('s1');
+  });
+
+  it('an expanded applet or the new-chat view hides the chat', () => {
+    const { chat, applet } = layout();
+    expect(isChatOnScreen('s1')).toBe(true);
+    applet.classList.remove('hidden');
+    applet.classList.add('expanded');
+    expect(isChatOnScreen('s1')).toBe(false);
+    applet.classList.add('hidden');
+    chat.classList.add('hidden');
+    expect(isChatOnScreen('s1')).toBe(false);
+  });
+
+  it('another session is never on screen', () => {
+    layout();
+    expect(isChatOnScreen('s2')).toBe(false);
+  });
+
+  it('reports the shown session as the layout changes', async () => {
+    const { panel } = layout();
+    const seen: Array<string | null> = [];
+    onShownSessionChange(id => seen.push(id));
+    panel.style.display = 'none';
+    await Promise.resolve();
+    panel.style.display = '';
+    await Promise.resolve();
+    expect(seen).toEqual([null, 's1']);
   });
 });

@@ -18,7 +18,7 @@ import { pinToLatest } from './chat-scroll.js';
 import { sessionTracker } from './session-state-tracker.js';
 import { loadModels } from './model-selector.js';
 import { getCachedTranscript, putCachedTranscript, versionsEqual, type EventVersion } from './transcript-cache.js';
-import { markSessionObserved } from './session-observed.js';
+import { observeWhenSeen } from './chat-seen.js';
 
 const TIMEOUT_MS = 30000;
 
@@ -152,9 +152,9 @@ class HistoryLoader {
     // message (websocket.ts); the fast path issues no requestHistory and its
     // replayed session.idle is suppressed by the loadingHistory guard, so it
     // must clear the unobserved dot itself — otherwise switching back to a
-    // cached session leaves its dot stranded.
+    // cached session leaves its dot stranded. Only once the chat is on screen.
     if (sessionId === getActiveSessionId()) {
-      void markSessionObserved(sessionId);
+      observeWhenSeen(sessionId);
     }
     this.settle(sessionId, { isBusy: false });
   }

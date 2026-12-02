@@ -183,8 +183,9 @@ export interface PortalPagerDeps {
   setRepeat?: (fn: () => void, ms: number) => unknown;
   onChange?: (view: MergedView) => void;
   /** Every accepted view, raw and parsed, for the attention notifier
-   *  (spec-portal-notifications): it validates `instance` / `attention` itself. */
-  onView?: (peer: PortalPeer, raw: unknown, view: PagerView) => void;
+   *  (spec-portal-notifications): it validates `instance` / `attention` itself.
+   *  `reconnected` marks the first view after a feed failure. */
+  onView?: (peer: PortalPeer, raw: unknown, view: PagerView, feed: { reconnected: boolean }) => void;
 }
 
 export interface PortalPager {
@@ -263,8 +264,11 @@ export function createPortalPager(deps: PortalPagerDeps): PortalPager {
       const view = parsePagerView(d.view);
       if (!view) return;
       const r = record(peer.id);
+      // The instance's feed failed and recovered, or this peer went stale: what
+      // the notifier sees next is the state after an outage, not new events.
+      const reconnected = d.reconnected === true || (r.lastSeen !== null && now() - r.lastSeen > STALE_MS);
       r.view = view; r.lastSeen = now(); r.refused = false;
-      try { deps.onView?.(peer, d.view, view); } catch { /* the board must not depend on notifications */ }
+      try { deps.onView?.(peer, d.view, view, { reconnected }); } catch { /* the board must not depend on notifications */ }
       emit();
       return;
     }
@@ -332,7 +336,10 @@ interface PortalHost {
   showPeer?(peerId: string): boolean;
   showPager?(): void;
   isFrameReady?(peerId: string): boolean;
-  /** The portal shows this peer and its frame reported this session as open. */
+  supportsProtocol?(peerId: string): boolean;
+  isFrameLoaded?(peerId: string): boolean;
+  deepLink?(peerId: string, sessionId: string): void;
+  /** The portal shows this peer and its frame reported this session's chat on screen. */
   isShowing?(peerId: string, sessionId: string): boolean;
 }
 
@@ -344,6 +351,9 @@ if (g.window && host) {
   const nav = createNavQueue({
     show: id => host.showPeer?.(id) ?? false,
     isReady: id => host.isFrameReady?.(id) ?? true,
+    supportsProtocol: id => host.supportsProtocol?.(id) ?? host.isFrameReady?.(id) ?? true,
+    isLoaded: id => host.isFrameLoaded?.(id) ?? true,
+    ...(host.deepLink ? { deepLink: (id: string, sid: string) => host.deepLink!(id, sid) } : {}),
     post: (id, msg) => {
       const peer = host.getPeers().find(p => p.id === id);
       const origin = peer ? frameOriginOf(peer) : null;
@@ -372,8 +382,8 @@ if (g.window && host) {
     portalOrigin: w.location.origin,
     setRepeat: (fn, ms) => setInterval(fn, ms),
     onChange: v => host.setPagerCount?.(v.waiting.length),
-    onView: (peer, raw, view) => owner?.ingest(peer.id, peer.name, raw,
-      sid => view.waiting.find(x => x.sessionId === sid)?.options[0]),
+    onView: (peer, raw, view, feed) => owner?.ingest(peer.id, peer.name, raw,
+      sid => view.waiting.find(x => x.sessionId === sid)?.options[0], feed),
   });
   w.cacoPortalPager = pager;
   w.addEventListener('message', e => pager.handleMessage(e));

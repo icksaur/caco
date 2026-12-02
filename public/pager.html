@@ -747,6 +747,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
   });
 
   var polling = false;
+  var feedFailed = false;
   function poll(immediate) {
     if (polling) return;
     polling = true;
@@ -768,7 +769,9 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
         backoffMs = 1000;
         setConn('live', false);
         // Fed from the fetch, not from rendering: a held board must not delay it.
-        if (attention) attention.ingest('', '', view, offerTextOf(view));
+        // After a failed poll the notifier rebaselines instead of replaying the outage.
+        if (attention) attention.ingest('', '', view, offerTextOf(view), { reconnected: feedFailed });
+        feedFailed = false;
         render(view);
         polling = false;
         if (madeProgress || immediate) poll(false);
@@ -777,6 +780,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
       .catch(function () {
         // The server may be restarting; back off rather than hammering it, and
         // say so instead of silently showing a frozen board.
+        feedFailed = true;
         setConn('reconnecting', true);
         polling = false;
         setTimeout(function () { poll(true); }, backoffMs);

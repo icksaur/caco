@@ -96,11 +96,12 @@ export function eventContent(
   return { title, body: text || (ev.offered ? 'Waiting on you' : 'Reply ready') };
 }
 
-export function summaryContent(count: number, machine: string | undefined, machines: number): AlertContent {
+export function summaryContent(count: number, machine: string | undefined, machines: number, unknown = false): AlertContent {
   const where = cleanText(machine);
   return {
     title: 'Caco' + (machines > 1 && where ? ' · ' + where : ''),
-    body: count === 1 ? '1 session needs you' : count + ' sessions need you',
+    // Missed events that were never seen are not counted: some may be stale.
+    body: unknown ? 'Sessions need you' : count === 1 ? '1 session needs you' : count + ' sessions need you',
   };
 }
 
@@ -115,6 +116,8 @@ interface Item {
   count: number;
   /** Absent for a gap summary. */
   event?: { serverId: string; sessionId: string; content: AlertContent };
+  /** A gap summary: the fresh carried events it covers, and the missed range. */
+  gap?: { eventIds: string[]; unknown: boolean };
 }
 
 export interface LockManagerLike {
@@ -130,6 +133,11 @@ export interface StorageLike {
  * ids are checked against and recorded in storage (last CLAIM_CAP kept). Returns
  * the ids this caller won. Without Web Locks it still records, best effort; the
  * notification tag is the fallback.
+ *
+ * A gap id (`<server>:<epoch>:gap:<from>-<to>`, the missed seq range) is won
+ * when part of its range is not yet covered by a claimed range or event id of
+ * the same server and epoch, so overlapping gaps seen by two owners are
+ * described once.
  */
 export async function claimIds(ids: string[], env: { locks?: LockManagerLike | null; storage?: StorageLike | null }): Promise<string[]> {
   if (ids.length === 0) return [];
@@ -145,6 +153,8 @@ export async function claimIds(ids: string[], env: { locks?: LockManagerLike | n
     const won: string[] = [];
     for (const id of ids) {
       if (have.has(id)) continue;
+      const gap = parseGapId(id);
+      if (gap && !gapHasUncovered(gap, have)) continue;
       have.add(id);
       won.push(id);
     }
@@ -155,6 +165,41 @@ export async function claimIds(ids: string[], env: { locks?: LockManagerLike | n
   };
   if (env.locks) return env.locks.request(CLAIM_LOCK, run);
   return run();
+}
+
+interface GapRange { prefix: string; from: number; to: number }
+
+export function gapId(serverId: string, epoch: string, from: number, to: number): string {
+  return `${serverId}:${epoch}:gap:${from}-${to}`;
+}
+
+function parseGapId(id: string): GapRange | null {
+  const m = /^([^:]+:[^:]+:)gap:(\d+)-(\d+)$/.exec(id);
+  if (!m) return null;
+  const from = Number(m[2]);
+  const to = Number(m[3]);
+  return from <= to ? { prefix: m[1], from, to } : null;
+}
+
+/** Some seq in the gap is covered by no claimed range or event of its server and epoch. */
+function gapHasUncovered(gap: GapRange, claimed: Iterable<string>): boolean {
+  const spans: Array<[number, number]> = [];
+  for (const id of claimed) {
+    if (!id.startsWith(gap.prefix)) continue;
+    const g = parseGapId(id);
+    if (g) { spans.push([g.from, g.to]); continue; }
+    const rest = id.slice(gap.prefix.length);
+    if (/^\d+$/.test(rest)) spans.push([Number(rest), Number(rest)]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let next = gap.from;
+  for (const [a, b] of spans) {
+    if (b < next) continue;
+    if (a > next) return true;
+    next = b + 1;
+    if (next > gap.to) return false;
+  }
+  return next <= gap.to;
 }
 
 export interface NotifierDeps {
@@ -178,7 +223,11 @@ export interface AttentionNotifier {
    * peer id; '' standalone). `offerTextOf` looks up the session's current offer,
    * used only when the user opted in.
    */
-  ingest(route: string, machine: string, raw: unknown, offerTextOf?: (sessionId: string) => string | undefined): void;
+  ingest(
+    route: string, machine: string, raw: unknown,
+    offerTextOf?: (sessionId: string) => string | undefined,
+    feed?: { reconnected?: boolean },
+  ): void;
   /** Settle the coalesce window now (tests and teardown). */
   flush(): Promise<void>;
 }
@@ -190,14 +239,20 @@ export function createAttentionNotifier(deps: NotifierDeps): AttentionNotifier {
   let pending: Item[] = [];
   let timer: unknown = null;
 
-  function ingest(route: string, machine: string, raw: unknown, offerTextOf?: (sessionId: string) => string | undefined): void {
+  function ingest(
+    route: string, machine: string, raw: unknown,
+    offerTextOf?: (sessionId: string) => string | undefined,
+    feed?: { reconnected?: boolean },
+  ): void {
     const view = parseAttentionView(raw);
     if (!view) return;
     const serverId = view.instance.id;
     const { epoch, head, events } = view.attention;
     const label = cleanText(machine) || view.instance.name;
     const state = cursors.get(serverId);
-    if (!state || state.epoch !== epoch || head < state.cursor) {
+    // After a feed failure the first view rebaselines, like a page load: the
+    // outage's idles are not news (I3).
+    if (!state || state.epoch !== epoch || head < state.cursor || feed?.reconnected) {
       cursors.set(serverId, { epoch, cursor: head });
       return;
     }
@@ -206,18 +261,28 @@ export function createAttentionNotifier(deps: NotifierDeps): AttentionNotifier {
     if (head === cursor) return;
 
     const serverNow = Date.parse(view.now);
-    const fresh = events.filter(e => e.seq > cursor && serverNow - Date.parse(e.at) <= ATTENTION_MAX_AGE_MS);
+    const isFresh = (e: AttentionEvent): boolean => serverNow - Date.parse(e.at) <= ATTENTION_MAX_AGE_MS;
+    const fresh = events.filter(e => e.seq > cursor && isFresh(e));
     if (fresh.length === 0) return;
     const machines = deps.machines();
+    const idOf = (e: AttentionEvent): string => `${serverId}:${epoch}:${e.seq}`;
 
-    if (events.length > 0 && events[0].seq > cursor + 1) {
-      pending.push({ id: `${serverId}:${epoch}:gap:${head}`, route, machine: label, count: head - cursor });
+    // A real gap: seqs were missed, and since the oldest carried event is fresh,
+    // the missed (older) ones may be too. Otherwise they are all stale.
+    if (events.length > 0 && events[0].seq > cursor + 1 && isFresh(events[0])) {
+      pending.push({
+        id: gapId(serverId, epoch, cursor + 1, events[0].seq - 1),
+        route,
+        machine: label,
+        count: 0,
+        gap: { eventIds: fresh.map(idOf), unknown: true },
+      });
     } else {
       const showText = deps.showText?.() === true;
       for (const e of fresh) {
         if (deps.isShowing?.(route, e.sessionId)) continue;
         pending.push({
-          id: `${serverId}:${epoch}:${e.seq}`,
+          id: idOf(e),
           route,
           machine: label,
           count: 1,
@@ -237,8 +302,18 @@ export function createAttentionNotifier(deps: NotifierDeps): AttentionNotifier {
     const items = pending;
     pending = [];
     if (items.length === 0 || !deps.canShow()) return;
-    const won = new Set(await deps.claim(items.map(i => i.id)));
-    const mine = items.filter(i => won.has(i.id));
+    // One claim, under one lock, for every event id and gap range in the window.
+    const won = new Set(await deps.claim(items.flatMap(i => (i.gap ? [...i.gap.eventIds, i.id] : [i.id]))));
+    const mine: Item[] = [];
+    for (const i of items) {
+      if (!i.gap) {
+        if (won.has(i.id)) mine.push(i);
+        continue;
+      }
+      const count = i.gap.eventIds.filter(id => won.has(id)).length;
+      const unknown = i.gap.unknown && won.has(i.id);
+      if (count > 0 || unknown) mine.push({ ...i, count, gap: { eventIds: i.gap.eventIds, unknown } });
+    }
     if (mine.length === 0) return;
     const machines = deps.machines();
 
@@ -246,15 +321,16 @@ export function createAttentionNotifier(deps: NotifierDeps): AttentionNotifier {
       const routes = new Set(mine.map(i => i.route));
       const one = routes.size === 1 ? mine[0] : undefined;
       const count = mine.reduce((n, i) => n + i.count, 0);
+      const unknown = mine.some(i => i.gap?.unknown === true);
       const id = 'summary:' + mine[0].id;
-      deps.show({ kind: 'summary', id, tag: id, ...(one ? { route: one.route } : {}), count, ...summaryContent(count, one?.machine, machines) });
+      deps.show({ kind: 'summary', id, tag: id, ...(one ? { route: one.route } : {}), count, ...summaryContent(count, one?.machine, machines, unknown) });
       return;
     }
     for (const i of mine) {
       if (i.event) {
         deps.show({ kind: 'event', id: i.id, tag: i.id, route: i.route, serverId: i.event.serverId, sessionId: i.event.sessionId, ...i.event.content });
       } else {
-        deps.show({ kind: 'summary', id: i.id, tag: i.id, route: i.route, count: i.count, ...summaryContent(i.count, i.machine, machines) });
+        deps.show({ kind: 'summary', id: i.id, tag: i.id, route: i.route, count: i.count, ...summaryContent(i.count, i.machine, machines, i.gap?.unknown === true) });
       }
     }
   }

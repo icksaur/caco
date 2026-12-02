@@ -140,11 +140,12 @@ export function mountEnableControl(
 /**
  * Long-poll /api/pager for a standalone page and hand every successful view to
  * `onView`. Mirrors the pager's own loop: back off on errors and on a repeated
- * version (the server shed the hold).
+ * version (the server shed the hold). The first view after a failed poll is
+ * flagged `reconnected`; a long poll that simply timed out is not a failure.
  */
 export function pollPagerFeed(
   fetchFn: (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
-  onView: (view: unknown) => void,
+  onView: (view: unknown, feed: { reconnected: boolean }) => void,
   opts: { sleep?: (ms: number) => Promise<void>; waitMs?: number } = {},
 ): { stop(): void } {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
@@ -153,6 +154,7 @@ export function pollPagerFeed(
   void (async () => {
     let since: number | null = null;
     let backoff = 1000;
+    let failed = false;
     while (!stopped) {
       const url = '/api/pager?wait=' + (since === null ? 0 : waitMs) + (since === null ? '' : '&since=' + since);
       try {
@@ -163,9 +165,12 @@ export function pollPagerFeed(
         const progressed = view.version !== since;
         since = typeof view.version === 'number' ? view.version : null;
         backoff = 1000;
-        onView(view);
+        const reconnected = failed;
+        failed = false;
+        onView(view, { reconnected });
         if (!progressed) await sleep(1000);
       } catch {
+        failed = true;
         await sleep(backoff);
         backoff = Math.min(backoff * 2, 15_000);
         since = null;

@@ -130,6 +130,7 @@ export function installPagerBridge(deps: PagerBridgeDeps): { handle(e: MessageEv
     running = true;
     let since: number | null = null;
     let backoff = 1000;
+    let failed = false;
     try {
       while (now() - lastWatch < WATCH_TTL_MS && parentOrigin) {
         const url = '/api/pager?wait=' + (since === null ? 0 : WAIT_MS) + (since === null ? '' : '&since=' + since);
@@ -140,11 +141,15 @@ export function installPagerBridge(deps: PagerBridgeDeps): { handle(e: MessageEv
           const progressed = view.version !== since;
           since = typeof view.version === 'number' ? view.version : null;
           backoff = 1000;
-          postParent({ type: BRIDGE.VIEW, view }, parentOrigin);
+          // The first view after a failed poll tells the portal's notifier to
+          // rebaseline rather than alert on what happened during the outage.
+          postParent({ type: BRIDGE.VIEW, view, ...(failed ? { reconnected: true } : {}) }, parentOrigin);
+          failed = false;
           // A repeated version means the server shed the long-poll; do not spin.
           if (!progressed) await sleep(1000);
         } catch {
           // Silence is the portal's offline signal; just back off and retry.
+          failed = true;
           await sleep(backoff);
           backoff = Math.min(backoff * 2, 15_000);
           since = null;

@@ -157,11 +157,31 @@ describe('createPortalPager attention feed (spec-portal-notifications)', () => {
     const pager = createPortalPager({ getPeers: () => proxied, getFrameWindow: () => frame, openSession: vi.fn(), portalOrigin: hub, setTimer: () => 0, clearTimer: () => {}, onView });
     const raw = { busy: [], waiting: [waiting('s1', '2026-01-01T00:00:00Z')], instance: { id: 'abc', name: 'one' }, attention: { epoch: 'e', head: 0, events: [] } };
     pager.handleMessage({ origin: hub, source: frame, data: { type: BRIDGE.VIEW, view: raw } });
-    expect(onView).toHaveBeenCalledWith(proxied[0], raw, expect.objectContaining({ waiting: [expect.objectContaining({ sessionId: 's1' })] }));
+    expect(onView).toHaveBeenCalledWith(proxied[0], raw, expect.objectContaining({ waiting: [expect.objectContaining({ sessionId: 's1' })] }), { reconnected: false });
     expect(pager.current().waiting).toHaveLength(1);
     pager.handleMessage({ origin: hub, source: {}, data: { type: BRIDGE.VIEW, view: raw } });
     pager.handleMessage({ origin: hub, source: frame, data: { type: BRIDGE.VIEW, view: { busy: 'x' } } });
     expect(onView).toHaveBeenCalledTimes(1);
+  });
+
+  it('flags a reconnect from the instance bridge or after the peer went stale, not on a normal view', () => {
+    const hub = 'https://laptop.devtunnels.ms';
+    const peers: PortalPeer[] = [{ id: 'p1', url: 'http://localhost:53001', name: 'one', frameOrigin: hub }];
+    const frame = { postMessage: vi.fn() };
+    let t = 1000;
+    const onView = vi.fn();
+    const pager = createPortalPager({ getPeers: () => peers, getFrameWindow: () => frame, openSession: vi.fn(), portalOrigin: hub, now: () => t, setTimer: () => 0, clearTimer: () => {}, onView });
+    const raw = { busy: [], waiting: [] };
+    const send = (extra: object = {}) => pager.handleMessage({ origin: hub, source: frame, data: { type: BRIDGE.VIEW, view: raw, ...extra } });
+    send();
+    t += 10_000;
+    send();
+    send({ reconnected: true });
+    t += STALE_MS + 1;
+    send();
+    expect(onView.mock.calls.map(c => c[3])).toEqual([
+      { reconnected: false }, { reconnected: false }, { reconnected: true }, { reconnected: true },
+    ]);
   });
 });
 

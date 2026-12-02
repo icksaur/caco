@@ -16,7 +16,7 @@ import { withBase } from './base-path.js';
 import { debug } from './debug.js';
 import { showToast } from './toast.js';
 import { getActiveSessionId } from './app-state.js';
-import { markSessionObserved } from './session-observed.js';
+import { observeWhenSeen } from './chat-seen.js';
 import type { SessionEvent } from './types.js';
 
 export type MessageSource = 'user' | 'applet' | 'agent' | 'scheduler' | 'skill' | 'peer';
@@ -315,7 +315,8 @@ export function handleMessage(msg: ServerMessage): void {
     }
     const completedId = msg.sessionId;
     if (completedId && completedId === getActiveSessionId()) {
-      void markSessionObserved(completedId);
+      // A restore in a hidden tab or background frame must not clear the dot.
+      observeWhenSeen(completedId);
     }
     const historyData = msg.data as { isBusy?: boolean; usage?: { tokenLimit: number; currentTokens: number } } | undefined;
     for (const cb of historyCompleteCallbacks) {

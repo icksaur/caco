@@ -66,11 +66,18 @@ New `public/ts/attention-notifier.ts`, pure and unit-tested. Per server identity
 
 - **Baseline.** The first successful view for a server (or a view whose `epoch` differs
   from the stored one) sets `cursor = head` and raises nothing. A page load, a reconnect, or
-  a peer restart never replays old events.
+  a peer restart never replays old events. A reconnect is explicit: each feed (the
+  instance bridge, the standalone `index.html` poll, standalone `pager.html`) flags the
+  first view after a failed poll as `reconnected`, and the portal also treats a peer
+  that went stale (no view for 30 s) as reconnecting. A long poll that simply timed out
+  with a successful answer is not a reconnect.
 - **Fire.** Each event with `seq > cursor` is a candidate; then `cursor = head`.
 - **Gap.** If the oldest carried event is newer than `cursor + 1` (more than 20 arrived
-  between polls), the missed ones collapse into one summary notification for that
-  server.
+  between polls) and is itself fresh, the missed ones collapse into one summary
+  notification for that server. The summary counts only the carried fresh events this
+  owner claims; the missed range is claimed as a range and described without a number
+  ("Sessions need you"), since some of it may be stale. If the oldest carried event is
+  stale, the missed ones are too, and only the fresh carried events fire, one each.
 - **Age.** The view also carries the server's `now`; an event whose server-side age
   exceeds 10 minutes is not raised (a peer unreachable for a day does not dump a
   backlog). Ages are computed on one clock, never across machines.
@@ -100,10 +107,15 @@ New `public/ts/attention-notifier.ts`, pure and unit-tested. Per server identity
 - `notifySessionComplete` and the startup `initNotifications()` request are removed only
   after the owner path ships, and A6 proves a hidden standalone tab and an inactive
   portal frame still notify.
-- `markSessionObserved` on idle is gated on the chat actually being seen: top window
-  visible and focused, and, inside the portal, the frame is the active one (the portal
-  tells frames which is active via `caco:frameActive`). This fixes the dot being cleared
-  in a hidden tab, independently of notifications.
+- `markSessionObserved` on idle, on history completion, and on a cached replay is gated
+  on the chat actually being on screen (`isChatOnScreen`, `chat-seen.ts`): the session
+  is the active one, its chat panel is rendered (not `display: none`, not the new-chat
+  view, not covered by the session picker or an expanded applet), and the page is
+  attended. Top level that means visible and focused; inside the portal it means the
+  portal marked the frame active via `caco:frameActive` (active peer, and the portal
+  page visible and focused) and the frame's document is visible. Deferred observation
+  is flushed when the chat comes back on screen. This fixes the dot being cleared in a
+  hidden tab or behind the picker, independently of notifications.
 
 ### Content and safety
 
@@ -116,7 +128,9 @@ New `public/ts/attention-notifier.ts`, pure and unit-tested. Per server identity
   Same-origin proxying already means trusting a peer's frontend; this spec does not
   change that boundary and says so in the README.
 - Suppressed only when the owner page is visible, focused, and already showing that
-  exact session on that machine.
+  exact session on that machine, by the same predicate that gates observation:
+  standalone `isChatOnScreen`; in the portal, the active peer whose frame reported
+  that session's chat on screen (`caco:frameSession`).
 
 ### Click
 
@@ -124,12 +138,24 @@ New `public/ts/attention-notifier.ts`, pure and unit-tested. Per server identity
 denied), then:
 
 - portal: `openSession(peerId, sessionId)`, changed to queue the navigation until the
-  frame reports ready (`caco:frameReady`) and to retry once if no `caco:navigated` ack
-  arrives within 3 s; the frame's startup restore yields to a queued navigation;
+  frame's current document reports ready (`caco:frameReady`) and to retry once if no
+  `caco:navigated` ack arrives within 3 s; the frame's startup restore yields to a
+  queued navigation. Readiness is cleared on the frame's `load` event and on
+  `caco:frameUnload` (sent on `pagehide`); after `load` the portal sends
+  `caco:frameProbe`, which a started page answers with `caco:frameReady`. The pending
+  navigation stays queued across a reload (up to 60 s) and its ack budget starts only
+  once the new document is ready. An older peer that has never sent `caco:frameReady`
+  keeps the legacy path: if loaded it gets `caco:navigateSession` at once; if still
+  loading its frame is pointed at the encoded, base-aware session deep link;
 - standalone `index.html`: `sessionClick(sessionId)`;
 - standalone `pager.html`: the existing base-aware, encoded session link (`pager.html:259-267`).
 
 A summary notification opens the pager (portal: the pager tab).
+
+Frame protocol messages are accepted only from the expected window at the expected
+origin: the frame requires the parent window and an origin allowed to embed it (its
+own and `CACO_PORTAL_ORIGINS`); the portal requires the peer's frame window and that
+peer's current frame origin. Outbound messages keep exact target origins.
 
 ### Permission
 

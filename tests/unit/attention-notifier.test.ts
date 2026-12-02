@@ -106,7 +106,67 @@ describe('notifier cursors (A3)', () => {
     const events = Array.from({ length: 20 }, (_, i) => ({ seq: 16 + i }));
     n.ingest('', '', view(35, events));
     await n.flush();
-    expect(shown).toEqual([expect.objectContaining({ kind: 'summary', count: 25, body: '25 sessions need you' })]);
+    // 20 carried events are counted; the 5 missed ones are unknown, so no number.
+    expect(shown).toEqual([expect.objectContaining({ kind: 'summary', id: `${SERVER}:ep-1:gap:11-15`, count: 20, body: 'Sessions need you' })]);
+  });
+
+  it('a gap whose carried events are mostly expired shows only the fresh one, not the head-cursor count', async () => {
+    const { n, shown } = harness();
+    n.ingest('', '', view(10, []));
+    const old = iso(NOW - ATTENTION_MAX_AGE_MS - 1);
+    const events = Array.from({ length: 20 }, (_, i) => ({ seq: 16 + i, ...(i < 19 ? { at: old } : {}) }));
+    n.ingest('', '', view(35, events));
+    await n.flush();
+    expect(shown).toEqual([expect.objectContaining({ kind: 'event', id: `${SERVER}:ep-1:35` })]);
+  });
+
+  it('two owners: a gap summary is not shown for events the other owner already showed', async () => {
+    const storage = new FakeStorage();
+    const locks = new FakeLocks();
+    const shownA: Alert[] = [];
+    const shownB: Alert[] = [];
+    const mk = (out: Alert[]) => createAttentionNotifier({
+      show: a => out.push(a), claim: ids => claimIds(ids, { locks, storage }), canShow: () => true, machines: () => 1,
+    });
+    const a = mk(shownA);
+    const b = mk(shownB);
+    // A polled often and showed 13..15 individually; B was behind and sees a gap.
+    a.ingest('', '', view(12, []));
+    b.ingest('', '', view(10, []));
+    a.ingest('', '', view(15, [{ seq: 13 }, { seq: 14 }, { seq: 15 }]));
+    await a.flush();
+    expect(shownA.map(x => x.id)).toEqual([13, 14, 15].map(s => `${SERVER}:ep-1:${s}`));
+    b.ingest('', '', view(15, [{ seq: 13 }, { seq: 14 }, { seq: 15 }]));
+    await b.flush();
+    // 11..12 were never claimed by anyone, so B describes them, without a count.
+    expect(shownB).toEqual([expect.objectContaining({ kind: 'summary', count: 0, body: 'Sessions need you' })]);
+
+    // A third owner with the same gap and events finds everything claimed.
+    const shownC: Alert[] = [];
+    const c = mk(shownC);
+    c.ingest('', '', view(10, []));
+    c.ingest('', '', view(15, [{ seq: 13 }, { seq: 14 }, { seq: 15 }]));
+    await c.flush();
+    expect(shownC).toEqual([]);
+  });
+
+  it('overlapping gaps from two owners are described once', async () => {
+    const storage = new FakeStorage();
+    const locks = new FakeLocks();
+    const out: Alert[] = [];
+    const mk = () => createAttentionNotifier({
+      show: x => out.push(x), claim: ids => claimIds(ids, { locks, storage }), canShow: () => true, machines: () => 1,
+    });
+    const a = mk();
+    const b = mk();
+    a.ingest('', '', view(5, []));
+    b.ingest('', '', view(8, []));
+    a.ingest('', '', view(30, [{ seq: 29 }, { seq: 30 }]));
+    b.ingest('', '', view(30, [{ seq: 29 }, { seq: 30 }]));
+    await a.flush();
+    await b.flush();
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: 'summary', id: `${SERVER}:ep-1:gap:6-28`, count: 2 });
   });
 
   it('suppresses events older than 10 minutes on the server clock', async () => {
@@ -177,6 +237,26 @@ describe('notifier cursors (A3)', () => {
     await n.flush();
     expect(claim).not.toHaveBeenCalled();
     expect(shown).toHaveLength(0);
+  });
+
+  it('the first view after a feed failure rebaselines: outage idles raise nothing', async () => {
+    const { n, shown } = harness();
+    n.ingest('', '', view(1, []));
+    n.ingest('', '', view(4, [{ seq: 2 }, { seq: 3 }, { seq: 4 }]), undefined, { reconnected: true });
+    await n.flush();
+    expect(shown).toHaveLength(0);
+    n.ingest('', '', view(5, [{ seq: 5 }]));
+    await n.flush();
+    expect(shown.map(a => a.id)).toEqual([`${SERVER}:ep-1:5`]);
+  });
+
+  it('a normal long-poll answer is not a reconnect', async () => {
+    const { n, shown } = harness();
+    n.ingest('', '', view(1, []));
+    n.ingest('', '', view(1, []), undefined, { reconnected: false });
+    n.ingest('', '', view(2, [{ seq: 2 }]), undefined, { reconnected: false });
+    await n.flush();
+    expect(shown.map(a => a.id)).toEqual([`${SERVER}:ep-1:2`]);
   });
 });
 

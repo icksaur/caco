@@ -59,6 +59,7 @@ async function loadWebSocket(activeId: string | null = null): Promise<WsModule> 
   vi.doMock('../../public/ts/toast.js', () => ({ showToast }));
   vi.doMock('../../public/ts/app-state.js', () => ({
     getActiveSessionId: vi.fn(() => activeSessionId),
+    onActiveSessionChange: vi.fn(() => () => {}),
   }));
   vi.doMock('../../public/ts/session-observed.js', () => ({ markSessionObserved }));
   currentModule = await import('../../public/ts/websocket.js');
@@ -131,6 +132,7 @@ describe('websocket client controller', () => {
 
   it('dispatches session-scoped events by active session and global events without filtering', async () => {
     const ws = await loadWebSocket('active');
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const onEvent = vi.fn();
     const onState = vi.fn();
     const onGlobal = vi.fn();
@@ -155,6 +157,20 @@ describe('websocket client controller', () => {
     expect(onState).toHaveBeenCalledWith({ busy: true });
     expect(onGlobal).toHaveBeenCalledWith({ type: 'session.updated', data: { id: 'other' } });
     expect(onHistory).toHaveBeenCalledWith('active', { isBusy: false });
+    expect(markSessionObserved).toHaveBeenCalledWith('active');
+  });
+
+  it('a history restore in a background portal frame keeps the dot until the frame is shown', async () => {
+    const ws = await loadWebSocket('active');
+    const seen = await import('../../public/ts/chat-seen.js');
+    vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window);
+    seen.setFrameActive(false);
+    ws.connectWs();
+    openSocket(sockets[0]);
+    ws.requestHistory('active');
+    receive(sockets[0], { type: 'historyComplete', sessionId: 'active', generation: 1, data: { isBusy: false } });
+    expect(markSessionObserved).not.toHaveBeenCalled();
+    seen.setFrameActive(true);
     expect(markSessionObserved).toHaveBeenCalledWith('active');
   });
 

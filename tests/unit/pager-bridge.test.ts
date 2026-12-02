@@ -119,6 +119,23 @@ describe('installPagerBridge (P2, P3)', () => {
     expect(h.bridge.feedRunning()).toBe(true);
   });
 
+  it('marks the first view after a failed poll as reconnected, and only that one', async () => {
+    const view = { version: 3, busy: [], waiting: [] };
+    const ok = { ok: true, status: 200, json: () => Promise.resolve(view) };
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok)
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce(ok)
+      .mockImplementation(() => new Promise(() => {}));
+    const win = { parent: { postMessage: vi.fn() }, location: { origin: 'http://localhost:53000' }, addEventListener: vi.fn() };
+    const bridge = installPagerBridge({ win, allowed: [], fetchFn: fetchFn as unknown as typeof fetch, sleep: async () => {} });
+    bridge.handle({ data: { type: BRIDGE.WATCH }, origin: 'http://localhost:53000', source: win.parent } as unknown as MessageEvent);
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    const views = win.parent.postMessage.mock.calls.map(c => c[0] as { reconnected?: boolean });
+    expect(views.map(v => v.reconnected === true)).toEqual([false, true, false]);
+  });
+
   it('own origin is allowed without configuration', async () => {
     const h = harness({ allowed: [] });
     h.send({ type: BRIDGE.WATCH }, 'https://box.example');

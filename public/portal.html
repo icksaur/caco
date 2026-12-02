@@ -191,9 +191,13 @@ var peerTimers = {};
 var longPressTimer = null;
 var pendingDrag = null;
 var transferring = false;
-// Per peer id: the frame reported caco:frameReady, and the session it has open
-// (spec-portal-notifications: navigation queue and notification suppression).
+// Per peer id (spec-portal-notifications): the frame's current document reported
+// caco:frameReady; some document in the frame ever did (it speaks the protocol);
+// the frame's load event fired for its current document; and the session whose
+// chat the frame has on screen (navigation queue and notification suppression).
 var frameReady = {};
+var frameSupports = {};
+var frameLoaded = {};
 var frameSession = {};
 
 function loadPeers() {
@@ -241,13 +245,28 @@ function peerForSource(source) {
   }) || null;
 }
 
+// The frame protocol additionally requires the sender's origin to be the one
+// this portal loaded that frame at: the window alone does not prove which
+// document is speaking after the frame navigated elsewhere.
+function protocolSender(e) {
+  var peer = peerForSource(e.source);
+  return peer && e.origin === frameOrigin(peer) ? peer : null;
+}
+
+// The frame's document is gone or replaced: what it reported no longer applies.
+function frameUnready(peerId) {
+  delete frameReady[peerId];
+  delete frameSession[peerId];
+  if (window.cacoPortalNav) window.cacoPortalNav.onUnready(peerId);
+}
+
 function repointFrame(peer) {
   var f = document.getElementById('frame-' + peer.id);
   if (!f || f.getAttribute('src') === frameUrl(peer)) return;
   // The old document's status no longer applies; the new one must report in.
   delete peerStatus[peer.url];
-  delete frameReady[peer.id];
-  delete frameSession[peer.id];
+  frameLoaded[peer.id] = false;
+  frameUnready(peer.id);
   f.src = frameUrl(peer);
   startOfflineTimer(peer);
 }
@@ -420,6 +439,13 @@ function ensureIframe(peer) {
   // A reloaded instance page has lost its pager feed; renew it at once.
   iframe.addEventListener('load', function() {
     if (window.cacoPortalPager) window.cacoPortalPager.kick();
+    // A new document: readiness must come from it. It reports ready on its own
+    // once started; if it already did before this event, the probe asks again.
+    frameLoaded[peer.id] = true;
+    frameUnready(peer.id);
+    var current = peers.find(function(p) { return p.id === peer.id; });
+    var origin = current && frameOrigin(current);
+    if (origin && iframe.contentWindow) iframe.contentWindow.postMessage({ type: 'caco:frameProbe' }, origin);
   });
   document.getElementById('main').appendChild(iframe);
   
@@ -444,15 +470,23 @@ function switchTo(peerId) {
   renderSidebar();
 }
 
-// Tell a frame whether it is the one on screen, so it marks a session observed
-// only when its chat is actually seen.
+// Tell a frame whether it is the one on screen and attended (this page visible
+// and focused), so it marks a session observed only when its chat is seen.
 function postFrameActive(peer) {
   var f = document.getElementById('frame-' + peer.id);
   var origin = frameOrigin(peer);
   if (f && f.contentWindow && origin) {
-    f.contentWindow.postMessage({ type: 'caco:frameActive', active: peer.id === activePeerId }, origin);
+    var attended = document.visibilityState === 'visible' && document.hasFocus();
+    f.contentWindow.postMessage({ type: 'caco:frameActive', active: peer.id === activePeerId && attended }, origin);
   }
 }
+
+function postAllFrameActive() { peers.forEach(postFrameActive); }
+document.addEventListener('visibilitychange', postAllFrameActive);
+window.addEventListener('focus', postAllFrameActive);
+// Focus moving into a frame blurs this window but keeps hasFocus() true; re-check
+// once the move has settled.
+window.addEventListener('blur', function() { setTimeout(postAllFrameActive, 0); });
 
 function addPeer() {
   var url = prompt('Caco instance URL:');
@@ -504,6 +538,8 @@ function removePeerLocally(peerId) {
   var frame = document.getElementById('frame-' + peerId);
   if (frame) frame.remove();
   delete frameReady[peerId];
+  delete frameSupports[peerId];
+  delete frameLoaded[peerId];
   delete frameSession[peerId];
   
   if (activePeerId === peerId) {
@@ -632,22 +668,33 @@ window.addEventListener('message', function(e) {
     return;
   }
   if (e.data.type === 'caco:frameReady') {
-    if (!sender) return;
-    frameReady[sender.id] = true;
-    postFrameActive(sender);
-    if (window.cacoPortalNav) window.cacoPortalNav.onReady(sender.id);
+    var readySender = protocolSender(e);
+    if (!readySender) return;
+    frameReady[readySender.id] = true;
+    frameSupports[readySender.id] = true;
+    postFrameActive(readySender);
+    if (window.cacoPortalNav) window.cacoPortalNav.onReady(readySender.id);
+    return;
+  }
+  if (e.data.type === 'caco:frameUnload') {
+    var goneSender = protocolSender(e);
+    if (!goneSender) return;
+    frameLoaded[goneSender.id] = false;
+    frameUnready(goneSender.id);
     return;
   }
   if (e.data.type === 'caco:navigated') {
-    if (!sender || typeof e.data.sessionId !== 'string') return;
-    if (window.cacoPortalNav) window.cacoPortalNav.onAck(sender.id, e.data.sessionId);
+    var ackSender = protocolSender(e);
+    if (!ackSender || typeof e.data.sessionId !== 'string') return;
+    if (window.cacoPortalNav) window.cacoPortalNav.onAck(ackSender.id, e.data.sessionId);
     return;
   }
   if (e.data.type === 'caco:frameSession') {
-    if (!sender) return;
+    var sessionSender = protocolSender(e);
+    if (!sessionSender) return;
     var sid = e.data.sessionId;
-    if (typeof sid === 'string' && sid.length <= 128) frameSession[sender.id] = sid;
-    else delete frameSession[sender.id];
+    if (typeof sid === 'string' && sid.length <= 128) frameSession[sessionSender.id] = sid;
+    else delete frameSession[sessionSender.id];
     return;
   }
   
@@ -701,6 +748,17 @@ window.cacoPortal = {
   },
   showPager: function() { switchTo(PAGER_ID); },
   isFrameReady: function(peerId) { return !!frameReady[peerId]; },
+  supportsProtocol: function(peerId) { return !!frameSupports[peerId]; },
+  isFrameLoaded: function(peerId) { return !!frameLoaded[peerId]; },
+  // An older peer that is still loading: load the session's deep link instead.
+  deepLink: function(peerId, sessionId) {
+    var peer = peers.find(function(p) { return p.id === peerId; });
+    var f = document.getElementById('frame-' + peerId);
+    if (!peer || !f) return;
+    frameLoaded[peerId] = false;
+    frameUnready(peerId);
+    f.src = apiBase(peer) + '?session=' + encodeURIComponent(sessionId);
+  },
   isShowing: function(peerId, sessionId) {
     return activePeerId === peerId && frameSession[peerId] === sessionId;
   },

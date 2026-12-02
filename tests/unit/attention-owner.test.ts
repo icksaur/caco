@@ -105,8 +105,35 @@ describe('standalone pager.html owner', () => {
     try {
       new Function(scriptBody)();
       await vi.advanceTimersByTimeAsync(0);
-      expect(ingest).toHaveBeenCalledWith('', '', v, expect.any(Function));
+      expect(ingest).toHaveBeenCalledWith('', '', v, expect.any(Function), { reconnected: false });
       expect(navigate).not.toBeNull();
+    } finally {
+      delete w.cacoAttention;
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('flags the first view after a failed fetch as a reconnect', async () => {
+    const page = readFileSync(join(process.cwd(), 'public', 'pager.html'), 'utf8');
+    const bodyHtml = /<body>([\s\S]*?)<script/.exec(page)![1];
+    const scriptBody = /<script>([\s\S]*)<\/script>/.exec(page)![1];
+    window.history.replaceState(null, '', '/pager.html');
+    document.body.innerHTML = bodyHtml;
+    const ingest = vi.fn();
+    const w = window as unknown as Record<string, unknown>;
+    w.cacoAttention = { createAttentionOwner: () => ({ ingest }), mountEnableControl: vi.fn() };
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls++;
+      if (calls === 1) throw new Error('down');
+      if (calls > 2) return new Promise<never>(() => {});
+      return { ok: true, json: async () => view(1, ['s1']) };
+    }) as unknown as typeof fetch;
+    try {
+      new Function(scriptBody)();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ingest).toHaveBeenCalledTimes(1);
+      expect(ingest.mock.calls[0][4]).toEqual({ reconnected: true });
     } finally {
       delete w.cacoAttention;
       window.history.replaceState(null, '', '/');
@@ -203,15 +230,16 @@ describe('pollPagerFeed', () => {
       if (n === 2) throw new Error('down');
       return { ok: true, status: 200, json: async () => ({ version: n }) };
     });
-    const seen: unknown[] = [];
+    const seen: Array<{ reconnected: boolean }> = [];
     const sleep = vi.fn(async () => {});
-    const p = pollPagerFeed(fetchFn, v => seen.push(v), { sleep, waitMs: 5 });
+    const p = pollPagerFeed(fetchFn, (_v, feed) => seen.push(feed), { sleep, waitMs: 5 });
     await vi.waitFor(() => expect(urls.length).toBeGreaterThanOrEqual(4));
     p.stop();
     expect(urls[0]).toBe('/api/pager?wait=0');
     expect(urls[1]).toBe('/api/pager?wait=5&since=1');
     expect(urls[2]).toBe('/api/pager?wait=0');
     expect(sleep).toHaveBeenCalledWith(1000);
-    expect(seen.length).toBeGreaterThanOrEqual(2);
+    // Only the first view after the failed poll is a reconnect.
+    expect(seen.slice(0, 3)).toEqual([{ reconnected: false }, { reconnected: true }, { reconnected: false }]);
   });
 });

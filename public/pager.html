@@ -332,6 +332,12 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     node.setAttribute('role', 'link');
     node.tabIndex = 0;
     node.title = 'Open this session';
+    // Opening a session ends the search: coming back should show the whole board.
+    var go = open;
+    open = function () {
+      if (findEl.value) { findEl.value = ''; if (lastView) render(lastView); }
+      go();
+    };
     node.addEventListener('click', open);
     node.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
     return node;

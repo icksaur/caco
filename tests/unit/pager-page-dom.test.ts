@@ -674,6 +674,15 @@ describe('find box (session-list parity)', () => {
     await deliver(board());
     expect(names('.card .name')).toEqual(['triage email']);
   });
+
+  it('clears the filter when a session link is opened', async () => {
+    await deliver(board());
+    await find('triage');
+    const link = document.querySelector('.card .name.link') as HTMLElement | null;
+    expect(link).not.toBeNull();
+    try { link!.click(); } catch { /* jsdom navigation not implemented */ }
+    expect((document.getElementById('find') as HTMLInputElement).value).toBe('');
+  });
 });
 
 describe('pin glyph', () => {

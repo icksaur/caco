@@ -22,9 +22,15 @@ import {
   deriveChildStatus,
   childIdleDecision,
   wakeParentIfNeeded,
+  clearHerdMemoryPause,
+  cancelHerdWakeTimer,
+  HERD_STALL_LIMIT,
   type HerdChild,
+  type StallState,
   type WakeDeps,
+  type WakeOutcome,
 } from './herd.js';
+import { setSafetyNotice } from './safety-notice.js';
 
 /** Rebuild the in-memory membership index by scanning every session's bond.
  *  Called on boot (and re-derivable any time). */
@@ -51,23 +57,55 @@ function gatherChildren(parentId: string): HerdChild[] {
 }
 
 /** POST the `[system]` wake into an idle parent. source:'system' needs no
- *  fromSession/correlationId (the route's agent-guard does not apply).
+ *  fromSession/correlationId (the route's agent-guard does not apply). Returns a
+ *  typed outcome so the stall guard counts only admitted wakes.
  *  @internal Exported for tests. */
-export async function dispatchWake(parentId: string, _readyCount: number, summary: string): Promise<void> {
+export async function dispatchWake(parentId: string, _readyCount: number, summary: string): Promise<WakeOutcome> {
   try {
     const res = await fetch(`${SERVER_URL}/api/sessions/${parentId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: summary, source: 'system' }),
     });
-    if (res.status === 409) {
-      const body = await res.json().catch(() => ({})) as { code?: unknown };
-      if (body.code === 'SESSION_IN_USE') {
-        console.log(`[HERD] Dropped wake for parent ${parentId.slice(0, 8)}: open in another app`);
-      }
+    if (res.ok) return 'admitted';
+    const body = await res.json().catch(() => ({})) as { code?: unknown };
+    if (res.status === 409 && body.code === 'SESSION_IN_USE') {
+      console.log(`[HERD] Dropped wake for parent ${parentId.slice(0, 8)}: open in another app`);
+      return 'in-use';
     }
+    if (res.status === 409) return 'busy';
+    if (body.code === 'AUTO_TURN_BUDGET' || body.code === 'COST_BREAKER') {
+      console.log(`[HERD] Wake for parent ${parentId.slice(0, 8)} refused: ${body.code}`);
+      return 'refused';
+    }
+    return 'failed';
   } catch {
     /* best-effort; the parent-idle trigger / boot scan will retry */
+    return 'failed';
+  }
+}
+
+/** Read the parent's herd wake state, treating any meta read problem as empty. */
+function readStall(id: string): StallState {
+  const m = getSessionMeta(id);
+  return {
+    count: m?.herdStallCount ?? 0,
+    signature: m?.herdWakeSignature ?? null,
+    ...(m?.herdLastWakeAt !== undefined && { lastWakeAt: m.herdLastWakeAt }),
+    ...(m?.herdWakePaused && { paused: m.herdWakePaused }),
+  };
+}
+
+function writeStall(id: string, s: StallState): boolean {
+  try {
+    return updateSessionMeta(id, m => {
+      m.herdStallCount = s.count || undefined;
+      m.herdWakeSignature = s.signature ?? undefined;
+      m.herdLastWakeAt = s.lastWakeAt;
+      m.herdWakePaused = s.paused;
+    }, { createIfMissing: false });
+  } catch {
+    return false;
   }
 }
 
@@ -75,7 +113,27 @@ const wakeDeps: WakeDeps = {
   getChildren: gatherChildren,
   isParentBusy: (id) => sessionManager.isBusy(id),
   dispatchWake,
+  getStall: readStall,
+  setStall: writeStall,
+  onPaused: (id, s, persisted) => {
+    console.warn(`[SAFETY] session=${id.slice(0, 8)} layer=1 herd wakes paused after ${s.count} admitted wakes over an unchanged herd${persisted ? '' : ' (meta write failed; paused in memory)'}`);
+    setSafetyNotice(id, 1, HERD_PAUSE_MESSAGE);
+  },
+  onUnpaused: (id) => {
+    console.log(`[SAFETY] session=${id.slice(0, 8)} layer=1 herd wake pause lifted: the herd changed`);
+  },
+  scheduleRetry: (id) => { void wakeParent(id); },
 };
+
+export const HERD_PAUSE_MESSAGE = `Automatic herd wakes are paused: this session was woken ${HERD_STALL_LIMIT} times while its child sessions did not change. `
+  + 'Send a message asking it to resume or disown its children. A successful resume or any change in a child re-enables waking.';
+
+/** Lift a parent's herd pause and stall count: a successful `caco_herd resume` is progress. */
+export function liftHerdPause(parentId: string): void {
+  clearHerdMemoryPause(parentId);
+  const { lastWakeAt } = readStall(parentId);
+  writeStall(parentId, { count: 0, signature: null, ...(lastWakeAt !== undefined && { lastWakeAt }) });
+}
 
 /** Wake a parent if any of its children need attention (trailing-edge serialized). */
 export function wakeParent(parentId: string): Promise<void> {
@@ -173,6 +231,7 @@ function disownChildrenOf(parentId: string): void {
  * parent every idle (Slice B has no stall guard) and could never be disowned.
  */
 export function onSessionDeleted(sessionId: string): void {
+  cancelHerdWakeTimer(sessionId);
   disownChildrenOf(sessionId);
   clearHerdBond(sessionId);
 }

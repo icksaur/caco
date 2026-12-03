@@ -35,6 +35,18 @@ export interface SessionMeta {
    *  session the herd merely ACQUIRED is handed back untouched. Absent on every
    *  session the herd did not create (including legacy bonds) — the fail-safe. */
   herdOriginParent?: string;
+  /** Herd wake state on a PARENT (spec-runaway-safety Layers 1-2): admitted wakes
+   *  over the unchanged normalized herd signature, that signature, the epoch ms of
+   *  the last admitted wake, and the pause set after HERD_STALL_LIMIT admitted
+   *  wakes. The pause survives restart; it is lifted only by a signature change or
+   *  a successful `caco_herd resume`. Written only by the serialized parent wake. */
+  herdStallCount?: number;
+  herdWakeSignature?: string;
+  herdLastWakeAt?: number;
+  herdWakePaused?: { at: string; signature: string };
+  /** The last runaway-safety stop on this session (spec-runaway-safety). Rendered
+   *  in the chat and on the pager until a human turn clears it. */
+  safetyNotice?: SafetyNotice;
   lastObservedAt?: string;
   lastIdleAt?: string;
   /** The observation VERDICT, written when the idle authority classifies an idle:
@@ -133,6 +145,14 @@ export interface SessionMeta {
   /** Consecutive restart resumes without a human message (spec-restart-resume).
    *  Set when a resume marker is written; cleared by any human message. */
   restartResumeChain?: number;
+}
+
+export interface SafetyNotice {
+  /** 1 herd stall, 2 herd spacing, 3 automatic-turn budget, 4 cost breaker. */
+  layer: 1 | 2 | 3 | 4;
+  message: string;
+  /** ISO time of the stop. */
+  at: string;
 }
 
 export interface WakeState {

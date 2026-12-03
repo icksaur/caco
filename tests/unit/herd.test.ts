@@ -16,6 +16,11 @@ import {
   herdMemberError,
   buildHerdStatePayload,
   childIdleDecision,
+  decideStall,
+  stallSignature,
+  HERD_STALL_LIMIT,
+  HERD_WAKE_UNCHANGED_MS,
+  HERD_WAKE_MIN_MS,
   type HerdChild,
 } from '../../src/herd.js';
 
@@ -128,6 +133,17 @@ describe('buildHerdSummary', () => {
     expect(s).toMatch(/caco_herd_state/);
     expect(s).toMatch(/resume|disown/);
   });
+
+  // spec-runaway-safety A3: a herd notice, not a reminder, and never an instruction to wait.
+  it('is worded as a herd notice that asks for a decision (A3)', () => {
+    const s = buildHerdSummary([child({ sessionId: 'a', status: 'inactive' })]);
+    expect(s).toMatch(/^Herd notice \(not a `caco_wake` reminder\): 1 of your child sessions have finished or stopped\./);
+    expect(s).toContain('Call `caco_herd_state` once');
+    expect(s).toContain('`caco_herd resume` with the next task or `caco_herd disown` it if its work is done');
+    expect(s).toContain('tell the user what is blocking');
+    expect(s).toContain('Do not reply that you are waiting, and do not set a wake for this.');
+    expect(s).not.toMatch(/\b(wait for|keep waiting|wait until|set a wake to)\b/i);
+  });
 });
 
 describe('herd tool validation (pure)', () => {
@@ -182,7 +198,7 @@ describe('wakeParentIfNeeded (trailing-edge serialization)', () => {
     const deps = {
       getChildren: () => statuses,
       isParentBusy: () => false,
-      dispatchWake: async (_parentId: string, readyCount: number) => { dispatched.push(readyCount); },
+      dispatchWake: async (_parentId: string, readyCount: number) => { dispatched.push(readyCount); return 'admitted' as const; },
     };
 
     // Kick off the first eval; while it's queued, flip the child to idle.
@@ -202,7 +218,7 @@ describe('wakeParentIfNeeded (trailing-edge serialization)', () => {
     await wakeParentIfNeeded('p2', {
       getChildren: () => [child({ sessionId: 'c', status: 'idle' })],
       isParentBusy: () => true,
-      dispatchWake: async (_p, n) => { dispatched.push(n); },
+      dispatchWake: async (_p, n) => { dispatched.push(n); return 'admitted' as const; },
     });
     expect(dispatched).toEqual([]);
   });
@@ -217,6 +233,7 @@ describe('wakeParentIfNeeded (trailing-edge serialization)', () => {
         active++; maxActive = Math.max(maxActive, active);
         await new Promise(r => setTimeout(r, 5));
         active--;
+        return 'admitted' as const;
       },
     };
     await Promise.all([
@@ -225,6 +242,38 @@ describe('wakeParentIfNeeded (trailing-edge serialization)', () => {
       wakeParentIfNeeded('p3', deps),
     ]);
     expect(maxActive).toBe(1);
+  });
+});
+
+describe('decideStall (spec-runaway-safety Layers 1-2, pure)', () => {
+  const stuck = [child({ sessionId: 'c1', status: 'inactive', lastIdleAt: 't' })];
+  const sig = stallSignature(stuck);
+  const H = HERD_WAKE_UNCHANGED_MS;
+
+  it('normalizes idle and inactive to one status', () => {
+    const idle = [child({ sessionId: 'c1', status: 'idle', lastIdleAt: 't' })];
+    expect(stallSignature(idle)).toBe(sig);
+    expect(herdSignature(idle)).not.toBe(herdSignature(stuck));
+  });
+
+  it('wakes, counts, and pauses at the limit over one signature', () => {
+    expect(decideStall(stuck, { count: 0, signature: null }, 0)).toMatchObject({ action: 'wake', count: 1 });
+    expect(decideStall(stuck, { count: 3, signature: sig, lastWakeAt: 0 }, H)).toMatchObject({ action: 'wake', count: 4 });
+    expect(decideStall(stuck, { count: HERD_STALL_LIMIT, signature: sig, lastWakeAt: 0 }, H)).toEqual({ action: 'pause', signature: sig });
+  });
+
+  it('stays paused over the same signature, and a change lifts the pause', () => {
+    const paused = { count: HERD_STALL_LIMIT, signature: sig, lastWakeAt: 0, paused: { at: 'x', signature: sig } };
+    expect(decideStall(stuck, paused, 10 * H)).toEqual({ action: 'paused' });
+    const moved = [child({ sessionId: 'c1', status: 'idle', lastIdleAt: 't2' })];
+    expect(decideStall(moved, paused, 10 * H)).toMatchObject({ action: 'wake', count: 1, lifted: true });
+  });
+
+  it('defers an unchanged wake for an hour and a changed one for a minute', () => {
+    expect(decideStall(stuck, { count: 1, signature: sig, lastWakeAt: 0 }, H - 1)).toEqual({ action: 'defer', at: H, lifted: false });
+    const moved = [child({ sessionId: 'c1', status: 'idle', lastIdleAt: 't2' })];
+    expect(decideStall(moved, { count: 1, signature: sig, lastWakeAt: 0 }, HERD_WAKE_MIN_MS - 1)).toEqual({ action: 'defer', at: HERD_WAKE_MIN_MS, lifted: false });
+    expect(decideStall(moved, { count: 1, signature: sig, lastWakeAt: 0 }, HERD_WAKE_MIN_MS)).toMatchObject({ action: 'wake', count: 1 });
   });
 });
 

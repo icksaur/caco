@@ -167,6 +167,8 @@ Delivered in three slices so the low-risk, independently-useful parts land first
 
 **Slice C — stall guard (riskiest, last)**
 
+Status (2026-12-03): the stall guard (C1, C2 minus M2) is implemented as corrected by [spec-runaway-safety](spec-runaway-safety.md) Layer 1, after an unguarded herd re-woke one parent 35,794 times in 21 hours over a stuck inactive child. `src/herd.ts` (`decideStall`, `stallSignature`, `HERD_STALL_LIMIT`) counts only wakes whose typed `dispatchWake` outcome is `admitted`, inside the serialized evaluation, over a signature that treats `idle` and `inactive` as one status. After 10 such wakes the parent is paused (`herdWakePaused` in parent meta); the pause survives restart (there is no boot reset) and is lifted only by a signature change or a successful `caco_herd resume` (`src/herd-tools.ts`). A failed meta write pauses in memory. Layer 2 spacing (one wake per hour over an unchanged herd, one per minute in any case) lives in the same evaluation. The stable per-herd correlationId (M2, active-churn bound) is still open.
+
 | # | Step | Files | Oracle | Invariants |
 |---|------|-------|--------|------------|
 | C1 | Add parent stall fields `herdStallCount`/`herdWakeSignature` to `SessionMeta`; herd **signature** (hash of each child `sessionId:status:lastIdleAt`) | `src/session-meta-store.ts`, `src/herd.ts` | signature ref-impl; progress-detection cases | bounded-no-progress |

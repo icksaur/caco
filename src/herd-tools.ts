@@ -32,9 +32,11 @@ import {
   herdMemberError,
   shouldParkOnDisown,
   buildHerdStatePayload,
+  cancelHerdWakeTimer,
   type HerdChild,
   type HerdStateEntry,
 } from './herd.js';
+import { liftHerdPause } from './herd-runtime.js';
 
 export type GetCorrelationId = (sessionId: string) => string | undefined;
 
@@ -200,6 +202,9 @@ You do NOT wait for children; they run and you are re-woken when one needs atten
         unobservedTracker.markObserved(targetId);
         const d = await dispatchToChild(targetId, prompt, callerId, selfCorrelation());
         if (!d.ok) return err(`Failed to resume ${targetId.slice(0, 8)}: ${d.error}`);
+        // Real progress (spec-runaway-safety Layer 1): a successful resume lifts the
+        // herd wake pause and resets the stall count. A failed resume does not.
+        liftHerdPause(callerId);
         return ok(`Resumed child ${targetId.slice(0, 8)}.`);
       }
 
@@ -224,6 +229,7 @@ You do NOT wait for children; they run and you are re-woken when one needs atten
         }
       });
       clearHerdBond(targetId);
+      cancelHerdWakeTimer(callerId);
       // Retiring a child IS an observation by the parent: clear its unobserved badge
       // (durable lastObservedAt + broadcast) so a disowned child doesn't linger
       // badged in the list (spec-herd-observe-clear).

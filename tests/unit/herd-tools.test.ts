@@ -29,6 +29,11 @@ const herdFake = vi.hoisted(() => ({
   herdAcquireError: vi.fn<(opts: { callerId: string; targetId: string; targetExists: boolean; targetOrchestratedBy?: string }) => string | null>(),
   herdMemberError: vi.fn<(opts: { action: 'resume' | 'disown'; callerId: string; targetOrchestratedBy?: string }) => string | null>(),
   buildHerdStatePayload: vi.fn<(entries: HerdStateEntry[]) => { count: number; children: HerdStateEntry[] }>(),
+  cancelHerdWakeTimer: vi.fn<(parentId: string) => void>(),
+}));
+
+const herdRuntimeFake = vi.hoisted(() => ({
+  liftHerdPause: vi.fn<(parentId: string) => void>(),
 }));
 
 const trackerFake = vi.hoisted(() => ({
@@ -47,6 +52,7 @@ vi.mock('../../src/herd.js', async () => ({
   shouldParkOnDisown: (await vi.importActual<typeof import('../../src/herd.js')>('../../src/herd.js')).shouldParkOnDisown,
 }));
 vi.mock('../../src/unobserved-tracker.js', () => ({ unobservedTracker: trackerFake }));
+vi.mock('../../src/herd-runtime.js', () => herdRuntimeFake);
 
 import { createHerdTools } from '../../src/herd-tools.js';
 import type { SessionIdRef } from '../../src/types.js';
@@ -287,7 +293,12 @@ describe('caco_herd acquire, resume, and disown', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const ok = await tools().herdTool.handler({ action: 'resume', sessionId: 'target-child-0004', prompt: 'continue' });
+    // spec-runaway-safety A1: a successful resume lifts the parent's herd wake pause.
+    expect(herdRuntimeFake.liftHerdPause).toHaveBeenCalledTimes(1);
+    expect(herdRuntimeFake.liftHerdPause).toHaveBeenCalledWith('parent-session-0001');
     const failed = await tools().herdTool.handler({ action: 'resume', sessionId: 'target-child-0004', prompt: 'continue again' });
+    // ...and a failed resume does not.
+    expect(herdRuntimeFake.liftHerdPause).toHaveBeenCalledTimes(1);
 
     expect(ok).toMatchObject({ resultType: 'text', textResultForLlm: 'Resumed child target-c.' });
     expect(failed.resultType).toBe('error');

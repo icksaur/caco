@@ -65,17 +65,44 @@ again, they re-check with intent `automation`.
 
 ### Observing `alreadyInUse`
 
-`resumeSession(sessionId, { ..., onEvent })` registers a per-attempt handler before the
-runtime sends `session.resume` (SDK 1.0.28, `ResumeSessionConfig.onEvent`). The handler
-records `alreadyInUse` from this attempt's `session.resume` event.
+After `resumeSession` resolves and **before** the handle is published, `_doResume`
+awaits `session.rpc.metadata.snapshot()` and reads `alreadyInUse` ("true when the
+session was detected to be in use by another process at construction time. Local
+consumers may surface a confirmation prompt before fully attaching"). That is an
+awaited, per-attempt verdict, unlike a notification whose arrival time is not
+guaranteed.
 
-- Observed `true`: in use elsewhere.
-- Observed `false`: free.
-- Not observed by the time `resumeSession` resolves: unknown. Treated as free (fail
-  open) and logged once per session, because a runtime that never emits the field must
-  keep working. A8 pins that the current runtime delivers it before the RPC resolves.
-  There is no disk-tail fallback: an uncorrelated journal line must never authorize or
-  refuse a send.
+- `true`: in use elsewhere.
+- `false`: free.
+- The snapshot call throws: unknown. The session is left unattached (released as on a
+  refusal) and the caller gets a retryable error. Unknown never grants admission.
+- The snapshot succeeds but has no `alreadyInUse` field (an older runtime): treated as
+  free, logged once per session. This is the only fail-open case and is tied to the
+  runtime not supporting the field.
+
+The `session.resume` event's own `alreadyInUse` (via `onEvent`) is logged for
+diagnostics only and never decides admission.
+
+### Admission is per request
+
+The resume lock serializes attaches, but authority is per request. Each caller
+acquires the per-session lock in turn and, after acquiring it, re-checks
+`activeSessions`: if another request already attached (admitted) the session, it
+reuses that handle; otherwise it runs its own resume and snapshot with its own intent.
+A `send` request's token is consumed only when that request turns an otherwise
+refused attach into an admitted one. A view queued behind a token send therefore sees
+the admitted session; a token send queued behind a refused view runs its own attach and
+takes over.
+
+### Unadmitted sessions are never repaired or recreated
+
+`_doResume` has recovery paths that can mutate a session before a verdict exists: the
+missing-journal branch that recreates the session with the same id, and recoverable
+resume errors that rewrite or repair the journal. Same-id recreation is allowed only
+for a session positively identified as Caco-owned (Caco meta exists and
+`originClient` is unset and `workspace.clientName` is `sdk` or absent). Journal repair
+runs only after the session is admitted; for an unadmitted or foreign session a
+repairable error is surfaced, not repaired.
 
 ### Refusal: release and keep the session unattached
 
@@ -94,9 +121,11 @@ is ever sent or appended.
 
 How each caller surfaces it:
 
-- `/resume` (opening a chat): returns 200 with `heldElsewhere: { client }`. History is
-  streamed from disk as today (`requestHistory` already reads `events.jsonl`), and the
-  chat shows the in-chat notice (below). The session is viewable, not attached.
+- `/resume` (opening a chat): the tab's server-side selection is committed to the
+  requested session independently of the SDK attach, and the route returns the normal
+  resume payload plus `heldElsewhere: { client }`. History is streamed from disk as
+  today (`requestHistory` already reads `events.jsonl`), and the chat shows the in-chat
+  notice after history loads. The session is viewable, not attached.
 - `POST /messages`, human, no valid token: `409 { error, code: 'SESSION_IN_USE', client,
   takeoverToken }`. The `error` text: "This session is open in another app (VS Code).
   Caco did not send your message. Close it there, or send again to take it over in
@@ -145,13 +174,12 @@ over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` an
 - The age in row 1 (`.session-age`, `session-panel.ts` ~789-794) is removed.
 - In its place, when the session's origin client is known and is not Caco, a tag
   shows: `VS Code` for `vscode-agent-host`, `CLI` for `github/cli`, else the raw name
-  trimmed to 16 characters. Tooltip: "Created in <client>. Caco will not attach while
-  that app has it open."
+  trimmed to 16 characters. Tooltip: "Seen in <client>. Caco will not attach while that
+  app has it open." ("Seen in", because `client_name` records the last client, not
+  provably the creator.)
 - Origin: `SessionWorkspace` gains `clientName` (from `client_name`). The list item
-  gains `originClient?: string`, from Caco meta `originClient` if set, else from
-  `workspace.clientName` when it is not `sdk`; the first non-`sdk` value seen is
-  persisted to Caco meta, so a later Caco resume (which may rewrite `client_name`)
-  does not erase it.
+  shows `originClient` from Caco meta only; it never reads `workspace.clientName` live,
+  so a tag cannot appear and then vanish after a resume rewrites the workspace.
 - The pin glyph stays at the far right. The pager is unchanged.
 
 ### First sighting: record the origin, file VS Code sessions once
@@ -180,6 +208,23 @@ So:
 - A session Caco created itself (`sdk`) never gets `originClient` and is never touched.
 - A session under a maintenance claim is skipped by the scan, as today, and is handled
   on a later scan.
+- The first-sighting write runs per session in its own try/catch. Missing meta is
+  created; corrupt meta (`updateSessionMeta` returns false) or a write error is logged
+  and the session is still registered; origin and filing count as recorded only after
+  the combined write succeeds, so a failed write is retried on the next scan.
+- Recording before attach: `_doResume` also runs the first-sighting step (record
+  `originClient` from `workspace.yaml`) before calling `resumeSession`, so a session
+  that appears between scans is recorded before a Caco resume can rewrite
+  `client_name`. Filing into `VS Code` happens only in the discovery scan.
+
+### Foreign sessions are never auto-archived
+
+Today the auto-archive reaper (`src/session-archive-reaper.ts`) skips sessions without
+Caco meta, which is what has kept foreign sessions safe. The first-sighting write
+creates meta for them, so the reaper must exclude foreign sessions explicitly: any
+session whose meta has `originClient` is never auto-parked, never reaped, and is
+skipped in the staged-session recheck under the maintenance claim. A user may still
+archive one by hand.
 
 ### Transfer
 
@@ -199,6 +244,8 @@ travels to another machine.
 - I6. A refused human prompt is never lost: restored, or appended under a newer draft.
 - I7. Caco files a session into the `VS Code` folder at most once, only from the root,
   only on the scan that first records its `originClient`.
+- I8. An unknown in-use verdict never admits an attach.
+- I9. A session with `originClient` is never auto-parked or reaped.
 
 ## Considerations
 
@@ -223,10 +270,10 @@ travels to another machine.
 
 ## Acceptance
 
-- A1. Unit (session manager): `_doResume` with `onEvent` reporting `alreadyInUse: true`
+- A1. Unit (session manager): `_doResume` with the snapshot reporting `alreadyInUse: true`
   and intent view, automation, or send without a token releases (releaseLock and
   disconnect), never publishes the handle, and throws `SessionInUseError`; with a valid
-  token it publishes; with no observation it publishes and logs; a release failure
+  token it publishes; a release failure
   marks `heldElsewhere`.
 - A2. Unit: concurrent resumes of one held session all get the refusal;
   `dispatchMessage` cold recovery and auto-continue re-check as automation.
@@ -249,6 +296,17 @@ travels to another machine.
   leave it there; a foldered or pinned VS Code session gets `originClient` but keeps
   its folder; a `github/cli` session gets `originClient` and no folder; an `sdk`
   session is untouched; a scan with `originClient` already set writes nothing.
+- A10. Unit (admission): the snapshot verdict decides (true refuses, false admits, a
+  throwing snapshot leaves it unattached, a missing field admits and logs); a token
+  send queued behind a refused view takes over and consumes its token; a view queued
+  behind an admitted send reuses the handle; the missing-journal recreate and journal
+  repair do not run for a foreign or unadmitted session.
+- A11. Unit (reaper): a session with `originClient` is never parked or reaped,
+  including one moved back to the root and one already staged.
+- A12. Unit (discovery robustness): missing, corrupt, and unwritable meta on first
+  sighting do not abort the scan; the session is registered and retried next scan.
+- A13. Unit (`/resume`): a held session still becomes the tab's selection and returns
+  the normal payload plus `heldElsewhere`.
 - A8. Manual (two processes): with a chat open in VS Code, click it in Caco: history
   shows with the notice and Caco's lock file is gone; send: refused in chat, prompt
   restored; send again: proceeds. Restart Caco with one of its own sessions open, open
@@ -258,7 +316,7 @@ travels to another machine.
 
 1. `SessionWorkspace.clientName`; first-sighting `originClient` and one-time
    `VS Code` filing in `_discoverSessions`; `originClient` on the list item. A9.
-2. `_doResume` intent, `onEvent` observation, release, `SessionInUseError`,
+2. `_doResume` intent, snapshot verdict, per-request admission, release, `SessionInUseError`,
    `heldElsewhere`; thread intents through every caller. A1, A2.
 3. Routes: `/resume` heldElsewhere; `/messages` 409, token, take-over; dispatch cold
    recovery; wake, herd, peer outcomes; transfer lock exclusion. A3, A5, A7.
@@ -286,3 +344,11 @@ already attaches (1, 2); explicit `releaseLock` and `heldElsewhere` (3); per-att
 to the warned tab (5); raw-draft restore that never clobbers a newer draft, and a queued
 notice (6); wake skip-and-advance, herd and peer outcomes (7); lock files excluded from
 transfer (8).
+
+### Review round 2 (Sol, 2026-12-03)
+
+Folded: foreign sessions excluded from auto-archive (1); admission from the awaited
+`metadata.snapshot().alreadyInUse`, unknown never admits (2); no recreate or repair
+before admission (3); per-request admission and token consumption (4); list tag from
+meta only, recorded before attach, "Seen in" wording (5); `/resume` commits the
+selection independently of attach (6); per-session failure isolation in the scan (7).

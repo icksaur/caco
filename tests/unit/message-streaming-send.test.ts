@@ -33,7 +33,8 @@ vi.mock('../../public/ts/app-state.js', () => ({
   onSessionArchived: vi.fn(() => () => {}),
 }));
 vi.mock('../../public/ts/view-controller.js', () => ({ isViewState: vi.fn(() => false) }));
-vi.mock('../../public/ts/websocket.js', () => ({ onEvent: vi.fn(() => () => {}), onReconnect: vi.fn(() => () => {}) }));
+const wsHandlers = vi.hoisted(() => [] as Array<(e: unknown) => void>);
+vi.mock('../../public/ts/websocket.js', () => ({ onEvent: vi.fn((h: (e: unknown) => void) => { wsHandlers.push(h); return () => {}; }), onReconnect: vi.fn(() => () => {}) }));
 vi.mock('../../public/ts/toast.js', () => ({ showToast }));
 vi.mock('../../public/ts/applet-runtime.js', () => ({
   getAndClearPendingAppletState: vi.fn(() => null),
@@ -44,7 +45,7 @@ vi.mock('../../public/ts/dom-regions.js', () => ({
   hasInserter: vi.fn(() => false),
   ChatRegion: class { setupClickHandler() {} renderEvent = renderEvent; },
   regions: { chat: { clear: vi.fn() } },
-  CONTENT_EVENTS: [],
+  CONTENT_EVENTS: new Set<string>(),
 }));
 vi.mock('../../public/ts/session-observed.js', () => ({ markSessionObserved: vi.fn() }));
 vi.mock('../../public/ts/session-state-tracker.js', () => ({ sessionTracker }));
@@ -185,6 +186,35 @@ describe('streamResponse SESSION_IN_USE refusal', () => {
     expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: 'open elsewhere' } });
     renderEvent.mockClear();
     flushInChatNotice('held');
+    expect(renderEvent).not.toHaveBeenCalled();
+  });
+});
+
+// spec-runaway-safety A6: a safety refusal of a human send is said in the chat and restores the prompt.
+describe('streamResponse safety refusals (spec-runaway-safety)', () => {
+  beforeEach(() => { initMessageStreaming(); });
+
+  it.each([
+    [503, 'COST_BREAKER', 'Cost breaker tripped: Caco spent more than its limit.'],
+    [429, 'AUTO_TURN_BUDGET', 'Automatic turns paused.'],
+  ])('a %s %s renders the in-chat block and restores the raw prompt, no toast', async (status, code, error) => {
+    state.activeId = 'held';
+    fetchWithTimeout.mockResolvedValueOnce(errJson(status, { error, code }));
+    await streamResponse('do it', 'm', '', false, undefined, ' do it\n');
+    expect(JSON.parse(fetchWithTimeout.mock.calls[0][1].body)).toMatchObject({ prompt: 'do it', origin: 'user' });
+    expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: error } });
+    expect(chatView.restoreInUsePrompt).toHaveBeenCalledWith('held', ' do it\n', 'do it');
+    expect(sessionTracker.setBusy).toHaveBeenCalledWith('held', false);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('a live caco.safety event renders the notice in the chat of the session on screen', async () => {
+    const handler = wsHandlers[0];
+    state.activeId = 'held';
+    handler({ type: 'caco.safety', data: { layer: 3, message: 'Automatic turns paused', at: 'x' } });
+    expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: 'Automatic turns paused' } });
+    renderEvent.mockClear();
+    handler({ type: 'caco.safety', data: { cleared: true } });
     expect(renderEvent).not.toHaveBeenCalled();
   });
 });

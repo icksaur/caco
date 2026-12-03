@@ -29,6 +29,7 @@ import { loadClientExtensions, reloadExtension } from './extension-loader.js';
 import { onGlobalEvent } from './websocket.js';
 import { adHocBar } from './adhoc-bar.js';
 import { initUsageDisplays, refreshUsageDisplays } from './usage-display.js';
+import { initCostBreakerUi } from './cost-breaker-ui.js';
 import { getPanelState } from './panel-state.js';
 import { bindPanelStateToDom, readPanelStateFromDom } from './panel-dom-binder.js';
 import { installPagerBridge } from './pager-bridge.js';
@@ -156,6 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showSessionPanel();
     void loadSessions();
     initUsageDisplays();
+  initCostBreakerUi();
     
     registerPoundProvider(() => {
       return getCachedSessions()

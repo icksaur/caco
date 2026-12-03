@@ -162,6 +162,13 @@ export function renderRow(e: OverviewEntry, wakeHistory: number): { core: string
     if (h.children) parts.push(`${h.children} children (${h.busyChildren ?? 0} busy)`);
     if (parts.length) L.push(`herd: ${parts.join('; ')}`);
   }
+  if (e.safetyNotice || e.herdWakePaused || e.autoTurns1h) {
+    const s: string[] = [];
+    if (e.autoTurns1h) s.push(`${e.autoTurns1h} automatic turns in the last hour`);
+    if (e.herdWakePaused) s.push(`herd wakes paused since ${t(e.herdWakePaused.at)}`);
+    if (e.safetyNotice) s.push(`stopped by layer ${e.safetyNotice.layer} at ${t(e.safetyNotice.at)}: ${q(e.safetyNotice.message, 200)}`);
+    L.push(`safety: ${s.join('; ')}`);
+  }
   if (e.duplicateOn?.length) L.push(`also on ${e.duplicateOn.map(n => clipChars(n, 40)).join(', ')}`);
   const c = e.context;
   let last = e.lastHumanAt ? `last human message ${t(e.lastHumanAt)} | ` : '';
@@ -253,6 +260,14 @@ function header(r: OverviewResult, info: { page: number; pages: number; recollec
   if (info.recollected) parts.push('recollected: the earlier pass had expired (60 s), so pages may differ from what you saw before');
   const usage = usageSegment(r);
   if (usage) parts.push(usage);
+  const breakers = (r.instances ?? [{ instance: { name: r.instance.name }, safety: r.safety }])
+    .filter(i => i.safety?.breaker)
+    .map(i => {
+      const b = i.safety!.breaker;
+      const state = b.latched ? `TRIPPED (${b.window}${b.humanAllowed ? ', human turns allowed' : ''})` : 'ok';
+      return `${nameOf(i.instance.name, '?')} ${state}, ${fmtCredits(b.hourCredits)}/${fmtCredits(b.limits.perHour)} cr 1h, ${fmtCredits(b.dayCredits)}/${fmtCredits(b.limits.perDay)} cr 24h`;
+    });
+  if (breakers.length) parts.push(`cost breaker: ${breakers.slice(0, HEADER_MAX_INSTANCES).join('; ')}`);
   if (r.instances) {
     // Totals by status first, then names: clipping can only cut names.
     const by = new Map<string, number>();

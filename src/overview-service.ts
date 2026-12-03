@@ -13,6 +13,8 @@ import {
 } from './session-overview.js';
 import { fetchPeerOverviews, type FanoutOptions, type PeerFetchResult, type PeerStatus } from './overview-fanout.js';
 import { getPeers, parseAllowRemote, rememberPeerId } from './peer-store.js';
+import { breakerState } from './dispatch-admission.js';
+import type { BreakerState } from './cost-breaker.js';
 
 export interface OverviewQuery {
   scope: 'local' | 'all';
@@ -30,6 +32,8 @@ export interface OverviewInstanceStatus {
   wakeLoopEnabled?: boolean;
   /** The instance's own 30-day usage (spec-usage-month). */
   usage?: UsageSummary;
+  /** The instance's cost breaker (spec-runaway-safety). */
+  safety?: { breaker: BreakerState };
 }
 
 export interface OverviewResult {
@@ -43,6 +47,8 @@ export interface OverviewResult {
   wakeLoopEnabled: boolean;
   /** This instance's own 30-day usage (spec-usage-month). */
   usage?: UsageSummary;
+  /** This instance's cost breaker state and window totals (spec-runaway-safety). */
+  safety?: { breaker: BreakerState };
   /** `scope=all` only: one per instance, this one first. */
   instances?: OverviewInstanceStatus[];
   counts: SessionOverview['counts'];
@@ -56,6 +62,8 @@ export interface OverviewServiceDeps {
   now?: () => number;
   /** This instance's usage summary; defaults to the cached 30-day summary. */
   usage?: (now: number) => UsageSummary;
+  /** This instance's breaker state; defaults to the live breaker. */
+  breaker?: () => BreakerState;
 }
 
 export const USAGE_SUMMARY_DAYS = 30;
@@ -64,6 +72,15 @@ export const USAGE_SUMMARY_DAYS = 30;
 function localUsage(deps: OverviewServiceDeps, now: number): UsageSummary | undefined {
   try {
     return (deps.usage ?? (t => cachedUsageSummary(USAGE_SUMMARY_DAYS, t)))(now);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The breaker never fails the overview either. */
+function localSafety(deps: OverviewServiceDeps): { breaker: BreakerState } | undefined {
+  try {
+    return { breaker: (deps.breaker ?? breakerState)() };
   } catch {
     return undefined;
   }
@@ -83,10 +100,11 @@ export async function computeOverview(q: OverviewQuery, deps: OverviewServiceDep
   const now = deps.now ?? Date.now;
   const inputs = await collectOverviewInputs((deps.sources ?? realOverviewSources)(), { context: q.context });
   const usage = localUsage(deps, now());
+  const safety = localSafety(deps);
   if (q.scope === 'local') {
     const ov = buildSessionOverview(inputs, now(), { show: q.show, keys: q.keys });
     applyContextMode(ov.entries, q.context);
-    return { ...ov, ...(usage && { usage }), scope: 'local', coverage: 'complete' };
+    return { ...ov, ...(usage && { usage }), ...(safety && { safety }), scope: 'local', coverage: 'complete' };
   }
   // Hub: classify locally unfiltered, fetch peers, merge, then filter.
   const local = buildSessionOverview(inputs, now(), { show: 'all' });
@@ -121,13 +139,15 @@ export async function computeOverview(q: OverviewQuery, deps: OverviewServiceDep
     show: q.show,
     wakeLoopEnabled: local.wakeLoopEnabled,
     ...(usage && { usage }),
+    ...(safety && { safety }),
     instances: [
-      { instance: { ...local.instance, self: true }, status: 'ok', fetchedAt: local.generatedAt, counts: local.counts, ...(usage && { usage }) },
+      { instance: { ...local.instance, self: true }, status: 'ok', fetchedAt: local.generatedAt, counts: local.counts, ...(usage && { usage }), ...(safety && { safety }) },
       ...results.map(r => ({
         instance: r.instance, status: r.status, fetchedAt: r.fetchedAt,
         ...(r.reason && { reason: r.reason }),
         ...(r.overview && { counts: r.overview.counts, wakeLoopEnabled: r.overview.wakeLoopEnabled }),
         ...(r.overview?.usage && { usage: r.overview.usage }),
+        ...(r.overview?.safety && { safety: r.overview.safety }),
       })),
     ],
     counts: merged.counts,

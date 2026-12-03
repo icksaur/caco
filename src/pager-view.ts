@@ -13,7 +13,7 @@
  * machine viewing the session silently emptied the board.
  */
 
-import type { SessionKind, WakeState } from './session-meta-store.js';
+import type { SafetyNotice, SessionKind, WakeState } from './session-meta-store.js';
 import { isGlyphFolder } from './folder.js';
 
 /** Max waiting cards in one snapshot; beyond this `waitingTruncated` is set. */
@@ -51,6 +51,8 @@ export interface PagerSessionInput {
   archived?: boolean;
   /** The session's folder; a single-emoji folder is a pin (spec-session-pin). */
   folder?: string;
+  /** A runaway-safety stop waiting on the user (spec-runaway-safety). */
+  safetyNotice?: SafetyNotice;
 }
 
 /** Just enough of a wake for the pager's badge: cadence, paused, failing, archived. */
@@ -89,6 +91,8 @@ export interface PagerWaitingEntry {
   wake?: PagerWakeBadge;
   /** The pin glyph, when the session's folder is a single emoji. */
   glyph?: string;
+  /** A runaway-safety stop, shown as its own card text (spec-runaway-safety). */
+  safetyNotice?: SafetyNotice;
 }
 
 /** One session with a self-wake, for the read-only "Scheduled wakes" list. */
@@ -194,6 +198,19 @@ export function needsTriage(input: PagerSessionInput, now: number): boolean {
   return dismissedAt === null || offerAt > dismissedAt;
 }
 
+/**
+ * Whether a session holds a runaway-safety notice the user has not dismissed
+ * (spec-runaway-safety). Separate from offers: a stop is waiting on the user
+ * whatever the session offered, and a herd child's stop is shown too, since its
+ * parent cannot lift the limit that stopped it.
+ */
+export function hasSafetyCard(input: PagerSessionInput): boolean {
+  if (input.isBusy || !input.safetyNotice) return false;
+  const at = parseTime(input.safetyNotice.at);
+  const dismissedAt = parseTime(input.pagerDismissedAt);
+  return at === null || dismissedAt === null || at > dismissedAt;
+}
+
 /** Running rows: by the same string the page displays, then by session id.
  *  The `busy` array follows session-cache insertion order, which changes across a
  *  restart, and rows that reshuffle under a glance are worse than useless. */
@@ -240,8 +257,9 @@ export function pagerTitle(name: string | undefined, summary: () => string | nul
 /** Newest offer first, tie-broken by session id so two renders of one state agree
  *  and cards never reorder under the user's cursor. */
 function compareWaiting(a: PagerSessionInput, b: PagerSessionInput): number {
-  const at = offerAtOf(a) ?? 0;
-  const bt = offerAtOf(b) ?? 0;
+  const cardAt = (i: PagerSessionInput) => Math.max(offerAtOf(i) ?? 0, hasSafetyCard(i) ? parseTime(i.safetyNotice!.at) ?? 0 : 0);
+  const at = cardAt(a);
+  const bt = cardAt(b);
   if (at !== bt) return bt - at;
   return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
 }
@@ -280,7 +298,7 @@ export function buildPagerView(
   // cap so a pin is never the card that gets cut.
   const pinnedFirst = (a: PagerSessionInput, b: PagerSessionInput): number =>
     Number(isGlyphFolder(b.folder)) - Number(isGlyphFolder(a.folder));
-  const triaged = inputs.filter(i => needsTriage(i, now)).sort((a, b) => pinnedFirst(a, b) || compareWaiting(a, b));
+  const triaged = inputs.filter(i => needsTriage(i, now) || hasSafetyCard(i)).sort((a, b) => pinnedFirst(a, b) || compareWaiting(a, b));
   const shown = new Set(triaged.slice(0, PAGER_MAX_WAITING).map(i => i.sessionId));
 
   return {
@@ -292,8 +310,9 @@ export function buildPagerView(
       name: titleOf(i),
       cwd: i.cwd,
       kind: i.kind,
-      idleAt: i.responseOptionsAt ?? i.lastIdleAt ?? null,
-      options: i.responseOptions ?? [],
+      idleAt: hasSafetyCard(i) ? i.safetyNotice!.at : i.responseOptionsAt ?? i.lastIdleAt ?? null,
+      options: needsTriage(i, now) ? i.responseOptions ?? [] : [],
+      ...(hasSafetyCard(i) && { safetyNotice: { ...i.safetyNotice! } }),
     }, i), i)),
     waitingTruncated: triaged.length > PAGER_MAX_WAITING,
     wakes: inputs

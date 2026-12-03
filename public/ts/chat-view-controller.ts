@@ -22,6 +22,7 @@ import { notifySessionChange } from './applet-runtime.js';
 import { loadApplet } from './applet-loader.js';
 import { showToast } from './toast.js';
 import { setResponseOptions, showInChatNotice, flushInChatNotice } from './message-streaming.js';
+import { applyBreakerState, type BreakerState } from './cost-breaker-ui.js';
 import { adHocBar } from './adhoc-bar.js';
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { regions } from './dom-regions.js';
@@ -199,6 +200,9 @@ class ChatViewController {
       setResponseOptions(data.responseOptions?.length ? data.responseOptions : []);
       // Open in another app: viewable from disk, not attached (spec-session-in-use).
       if (data.heldElsewhere?.message) showInChatNotice(sessionId, data.heldElsewhere.message);
+      // A standing runaway-safety stop is replayed after history (spec-runaway-safety).
+      if (data.safetyNotice?.message) showInChatNotice(sessionId, data.safetyNotice.message);
+      applyBreakerState(data.costBreaker);
       flushInChatNotice(sessionId);
       flight.end('showChat');
 
@@ -239,6 +243,8 @@ class ChatViewController {
     appletPanelVisible?: boolean; contextBudgetTokens?: number | null; reasoningEffort?: string | null;
     throughput?: ThroughputData; eventVersion?: EventVersion | null;
     heldElsewhere?: { client?: string; message?: string };
+    safetyNotice?: { layer: number; message: string; at: string } | null;
+    costBreaker?: BreakerState;
   }> {
     flight?.span('wsConnect');
     reconnectIfNeeded();
@@ -274,6 +280,8 @@ class ChatViewController {
       throughput?: ThroughputData;
       eventVersion?: EventVersion | null;
       heldElsewhere?: { client?: string; message?: string };
+      safetyNotice?: { layer: number; message: string; at: string } | null;
+      costBreaker?: BreakerState;
     };
 
     // repairMessage is intentionally not toasted: auto-repair is opportunistic

@@ -88,7 +88,7 @@ export function isAllowedParentOrigin(origin: string, ownOrigin: string, allowed
 /** The HTTP request that performs an action, the same one standalone pager.html makes. */
 export function actionRequest(req: ActionRequest): { url: string; body: Record<string, unknown> } {
   const base = '/api/sessions/' + encodeURIComponent(req.sessionId);
-  if (req.action === 'send') return { url: base + '/messages', body: { prompt: req.text } };
+  if (req.action === 'send') return { url: base + '/messages', body: { prompt: req.text, origin: 'user' } };
   return { url: base + '/pager-dismiss', body: {} };
 }
 

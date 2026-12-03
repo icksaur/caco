@@ -15,9 +15,16 @@ let toastTimeout: number | null = null;
 
 export type ToastType = 'error' | 'success' | 'info';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastOptions {
   type?: ToastType;
   autoHideMs?: number;
+  /** Buttons shown after the message; replaced by the next toast. */
+  actions?: ToastAction[];
 }
 
 /**
@@ -33,7 +40,7 @@ export function showToast(message: string, options: ToastOptions | number = {}):
   const opts: ToastOptions = typeof options === 'number' 
     ? { autoHideMs: options } 
     : options;
-  const { type = 'error', autoHideMs = 0 } = opts;
+  const { type = 'error', autoHideMs = 0, actions = [] } = opts;
   
   // Clear any pending auto-hide
   if (toastTimeout) {
@@ -46,11 +53,34 @@ export function showToast(message: string, options: ToastOptions | number = {}):
   toast.classList.add(`toast-${type}`);
   
   messageSpan.textContent = message;
+  renderActions(toast, actions);
   toast.classList.remove('hidden');
   
   // Auto-hide after delay if specified
   if (autoHideMs > 0) {
     toastTimeout = window.setTimeout(() => hideToast(), autoHideMs);
+  }
+}
+
+function renderActions(toast: HTMLElement, actions: ToastAction[]): void {
+  let box = toast.querySelector<HTMLElement>('.toast-actions');
+  if (!actions.length) {
+    box?.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement('span');
+    box.className = 'toast-actions';
+    toast.querySelector('.toast-message')?.after(box);
+  }
+  box.textContent = '';
+  for (const a of actions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = a.label;
+    btn.addEventListener('click', () => a.onClick());
+    box.appendChild(btn);
   }
 }
 

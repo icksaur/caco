@@ -26,7 +26,8 @@ const frameOriginOf = (p: PortalPeer): string | null => p.frameOrigin ?? originO
 
 export interface WakeBadge { everyHours: number; nextWakeAt?: string; pausedReason?: string; failed?: true; archived?: true }
 export interface BusyEntry { sessionId: string; name: string; wake?: WakeBadge; glyph?: string }
-export interface WaitingEntry { sessionId: string; name: string; cwd: string; idleAt: string; options: string[]; wake?: WakeBadge; glyph?: string }
+export interface SafetyNotice { layer: number; message: string; at: string }
+export interface WaitingEntry { sessionId: string; name: string; cwd: string; idleAt: string; options: string[]; wake?: WakeBadge; glyph?: string; safetyNotice?: SafetyNotice }
 export interface WakeEntry {
   sessionId: string; name: string; everyHours: number; nextWakeAt: string;
   note?: string; lastWakeAt?: string; lastResult?: string; pausedReason?: string; archived?: true; waiting?: true; busy?: true;
@@ -53,6 +54,14 @@ export interface MergedView {
 }
 
 const str = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/** A runaway-safety stop on a waiting card (spec-runaway-safety), or undefined. */
+export function parseSafetyNotice(raw: unknown): SafetyNotice | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.layer !== 'number' || typeof o.message !== 'string' || typeof o.at !== 'string') return undefined;
+  return { layer: o.layer, message: o.message.slice(0, 1000), at: o.at.slice(0, 64) };
+}
 
 export function parseWakeBadge(raw: unknown): WakeBadge | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -102,10 +111,11 @@ export function parsePagerView(raw: unknown): PagerView | null {
     const o = (w ?? {}) as Record<string, unknown>;
     if (!isValidSessionId(o.sessionId) || !Array.isArray(o.options)) continue;
     const options = (o.options as unknown[]).filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 20_000));
-    if (options.length === 0) continue;
+    const safetyNotice = parseSafetyNotice(o.safetyNotice);
+    if (options.length === 0 && !safetyNotice) continue;
     const wake = parseWakeBadge(o.wake);
     const glyph = isGlyphFolder(o.glyph as string) ? (o.glyph as string).trim() : undefined;
-    waiting.push({ sessionId: o.sessionId, name: str(o.name, 300), cwd: str(o.cwd, 1000), idleAt: str(o.idleAt, 64), options, ...(wake ? { wake } : {}), ...(glyph ? { glyph } : {}) });
+    waiting.push({ sessionId: o.sessionId, name: str(o.name, 300), cwd: str(o.cwd, 1000), idleAt: str(o.idleAt, 64), options, ...(wake ? { wake } : {}), ...(glyph ? { glyph } : {}), ...(safetyNotice ? { safetyNotice } : {}) });
   }
   const wakes: WakeEntry[] = [];
   if (Array.isArray(r.wakes)) {

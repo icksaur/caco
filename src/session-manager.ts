@@ -2270,6 +2270,7 @@ export class SessionManager {
         wake: meta?.wake,
         archived: meta?.folder === AUTO_ARCHIVE_FOLDER,
         ...(meta?.folder && { folder: meta.folder }),
+        ...(meta?.safetyNotice && { safetyNotice: meta.safetyNotice }),
       });
     }
     return result;

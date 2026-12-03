@@ -184,7 +184,7 @@ describe('skill slash commands', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/sessions/s1/skill-invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'code-review', input: 'check reliability' }),
+      body: JSON.stringify({ name: 'code-review', input: 'check reliability', origin: 'user' }),
     });
   });
 

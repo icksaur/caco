@@ -85,7 +85,7 @@ export function dispatchSteer(sessionId: string, message: string): Promise<Respo
   return fetch(`/api/sessions/${sessionId}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: message, mode: 'immediate' }),
+    body: JSON.stringify({ prompt: message, mode: 'immediate', origin: 'user' }),
   });
 }
 
@@ -107,6 +107,15 @@ function handleEvent(event: SessionEvent): void {
     chatRegion.removeThinking();
   }
   
+  // A runaway-safety stop on this session (spec-runaway-safety): shown in the
+  // chat like a session.error block. The server persists it, so a reload shows it again.
+  if (eventType === 'caco.safety') {
+    const activeId = getActiveSessionId();
+    const message = typeof data.message === 'string' ? data.message : '';
+    if (activeId && message && !isLoadingHistory()) showInChatNotice(activeId, message);
+    return;
+  }
+
   if (eventType === 'caco.context') {
     const activeId = getActiveSessionId();
     if (activeId) {
@@ -139,9 +148,9 @@ function handleEvent(event: SessionEvent): void {
       console.warn('[EVENT] Dropping stale session.error (session not busy):', data);
       return;
     }
-    // A refused attach: the send's HTTP 409 renders the notice and restores the
-    // prompt, so the broadcast copy only clears busy.
-    if (activeId && data.code === 'SESSION_IN_USE') {
+    // A refused attach or a safety refusal: the send's HTTP response renders the
+    // notice and restores the prompt, so the broadcast copy only clears busy.
+    if (activeId && (data.code === 'SESSION_IN_USE' || data.code === 'COST_BREAKER' || data.code === 'AUTO_TURN_BUDGET')) {
       sessionTracker.setBusy(activeId, false);
       return;
     }
@@ -335,6 +344,8 @@ export async function streamResponse(prompt: string, model: string, imageData: s
         ...(appletState && { appletState }),
         appletNavigation,
         ...(takeover && { takeover }),
+        // A human turn (spec-runaway-safety): only the chat form and the pager send this.
+        origin: 'user',
       })
     }, SEND_TIMEOUT_MS);
     
@@ -342,6 +353,10 @@ export async function streamResponse(prompt: string, model: string, imageData: s
       const error = await res.json().catch(() => ({ error: 'Request failed' }));
       if (res.status === 409 && error.code === 'SESSION_IN_USE') {
         throw new SessionInUseResponse(error.error || 'This session is open in another app.', error.takeoverToken);
+      }
+      // Refused by a runaway-safety limit: in-chat notice and prompt restore, like SESSION_IN_USE.
+      if ((res.status === 429 && error.code === 'AUTO_TURN_BUDGET') || (res.status === 503 && error.code === 'COST_BREAKER')) {
+        throw new SessionInUseResponse(error.error || 'Refused by a safety limit.');
       }
       throw new Error(error.error || `HTTP ${res.status}`);
     }

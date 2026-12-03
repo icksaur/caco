@@ -10,7 +10,8 @@
  */
 
 import type { UsageSummary } from './usage-store.js';
-import type { SessionKind, SessionMeta, WakeState, WakeCounters, WakeRun, WakeDefer, WakePendingRun } from './session-meta-store.js';
+import type { BreakerState } from './cost-breaker.js';
+import type { SafetyNotice, SessionKind, SessionMeta, WakeState, WakeCounters, WakeRun, WakeDefer, WakePendingRun } from './session-meta-store.js';
 import type { LastContext, TailResult } from './sdk-session-tail.js';
 import { needsTriage, offerAtOf, PAGER_MAX_OFFER_AGE_MS, type PagerSessionInput } from './pager-view.js';
 import { isExpired } from './wake-core.js';
@@ -65,6 +66,11 @@ export interface OverviewEntry {
   offer?: { options: string[]; at: string | null; dismissed: boolean; ageMs: number | null; onPager: boolean };
   wake?: WakeOverview;
   herd?: { parent?: string; parentState?: 'ok' | 'missing' | 'archived'; children?: number; busyChildren?: number };
+  /** Runaway safety (spec-runaway-safety): automatic turns admitted in the last
+   *  hour, the standing stop notice, and a paused herd parent's pause. */
+  autoTurns1h?: number;
+  safetyNotice?: SafetyNotice;
+  herdWakePaused?: { at: string; signature: string };
   /** Hub merge only: names (or short ids) of other instances reporting the same session id. */
   duplicateOn?: string[];
   lastHumanAt?: string;
@@ -79,7 +85,7 @@ export interface OverviewSessionInput {
   cwd: string | null;
   meta: Partial<Pick<SessionMeta,
     'name' | 'autoName' | 'kind' | 'folder' | 'orchestratedBy' | 'responseOptions' | 'responseOptionsAt'
-    | 'pagerDismissedAt' | 'lastIdleAt' | 'lastUsedAt' | 'wake'>> | null;
+    | 'pagerDismissedAt' | 'lastIdleAt' | 'lastUsedAt' | 'wake' | 'safetyNotice' | 'herdWakePaused'>> | null;
   workspace?: { summary?: string; updatedAt?: string } | null;
   /** Epoch ms the active dispatch started; null/undefined = idle. */
   busySince?: number | null;
@@ -87,6 +93,8 @@ export interface OverviewSessionInput {
   currentIntent?: string;
   /** Pending transient retry attempt; undefined = none pending. */
   retryAttempt?: number;
+  /** Automatic turns admitted in the last hour (spec-runaway-safety). */
+  autoTurns1h?: number;
   /** Absent for archived sessions (not read) or when context was not requested. */
   tail?: TailResult;
 }
@@ -131,6 +139,8 @@ export interface SessionOverview {
   /** This instance's own usage over the last 30 UTC days (spec-usage-month).
    *  Absent when it could not be computed, or from an older peer. */
   usage?: UsageSummary;
+  /** This instance's cost breaker (spec-runaway-safety). Absent from an older peer. */
+  safety?: { breaker: BreakerState };
 }
 
 const DEFAULT_WAKE_EXPIRE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -219,6 +229,9 @@ function describeOne(
     entry.waits.push({ kind: 'turn-running' });
   }
   if (i.retryAttempt !== undefined) entry.waits.push({ kind: 'retry-pending', attempt: i.retryAttempt });
+  if (i.autoTurns1h) entry.autoTurns1h = i.autoTurns1h;
+  if (meta.herdWakePaused) entry.herdWakePaused = { ...meta.herdWakePaused };
+  if (meta.safetyNotice) entry.safetyNotice = { ...meta.safetyNotice };
 
   // Offer facts, separate from pager visibility.
   const options = meta.responseOptions ?? [];
@@ -276,7 +289,7 @@ function matchesShow(e: OverviewEntry, show: OverviewShow): boolean {
     case 'all': return true;
     case 'busy': return e.activity === 'busy';
     case 'wakes': return !!e.wake;
-    case 'waiting': return e.activity === 'idle' && (e.waits.length > 0 || !!e.offer);
+    case 'waiting': return e.activity === 'idle' && (e.waits.length > 0 || !!e.offer || !!e.safetyNotice);
   }
 }
 

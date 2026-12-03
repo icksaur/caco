@@ -229,6 +229,7 @@ describe('message-streaming additional controller coverage', () => {
           imageData: 'img',
           appletState: { panel: true },
           appletNavigation: { slug: 'files' },
+          origin: 'user',
         }),
       }),
       30000,
@@ -249,7 +250,7 @@ describe('message-streaming additional controller coverage', () => {
     expect(ctx.mocks.fetch).toHaveBeenCalledWith('/api/sessions/sess-1/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: 'steer', mode: 'immediate' }),
+      body: JSON.stringify({ prompt: 'steer', mode: 'immediate', origin: 'user' }),
     });
     expect(ctx.mocks.fetch).toHaveBeenCalledWith('/api/sessions/sess-1/cancel', { method: 'POST' });
   });

@@ -339,6 +339,47 @@ prefix (`ReplyToMessage` matches `mail-ReplyToMessage`). `#a,b` limits a
 pattern to those `action` values. The default list is in
 [docs/spec-comms-guard.md](docs/spec-comms-guard.md).
 
+### Safety limits
+
+Caco bounds turns nobody asked for, so a loop stops within minutes and a few
+dollars ([docs/spec-runaway-safety.md](docs/spec-runaway-safety.md)). A
+**human turn** is a message you type or tap in the chat or the pager; every
+other turn (wakes, herd wakes, schedules, agent, peer and applet messages,
+restart resume, and the continuations and retries of any turn) is
+**automatic**. Your own messages are never stopped by the first three limits.
+
+- **Herd stall guard.** A herd parent woken 10 times while its children did not
+  change is paused for herd wakes. The pause survives a restart; a change in a
+  child or a successful `caco_herd resume` lifts it.
+- **Herd wake spacing.** A parent is woken at most once an hour over an
+  unchanged herd, and at most once a minute in any case.
+- **Automatic-turn budget.** At most 20 automatic turns per session per rolling
+  hour, and 120 across all sessions. Your message on a session resets its
+  window. Refusals are `429 AUTO_TURN_BUDGET`; a refused wake is skipped.
+- **Cost breaker.** When Caco spends 5,000 credits (about $50) in an hour or
+  30,000 (about $300) in a day, it stops all new turns. The toast offers
+  **Allow my messages** (your turns go through, automation stays stopped) and
+  **Resume automation** (allowed once the last hour is back under its limit).
+  Refusals are `503 COST_BREAKER`.
+
+Every stop shows in the session's chat, puts the session on the pager, sends a
+desktop notification and logs one `[SAFETY]` line. The session overview shows
+each session's automatic turns in the last hour, its stop and herd pause, and
+the instance breaker.
+
+| Variable | Preference | Default | Effect |
+|---|---|---|---|
+| `CACO_AUTO_TURNS_PER_HOUR` | `autoTurnsPerHour` | `20` | Automatic turns per session per rolling hour |
+| `CACO_AUTO_TURNS_INSTANCE_PER_HOUR` | `autoTurnsInstancePerHour` | `120` | Automatic turns across all sessions per rolling hour |
+| `CACO_COST_BREAKER_CREDITS_PER_HOUR` | `costBreakerCreditsPerHour` | `5000` | Hourly cost breaker limit in credits |
+| `CACO_COST_BREAKER_CREDITS_PER_DAY` | `costBreakerCreditsPerDay` | `30000` | Daily cost breaker limit in credits |
+
+`0` disables a limit. Preferences are read from
+`~/.copilot/web-preferences.json` at startup and win over the variables; they
+are not settable through `POST /api/preferences`, so a session cannot raise its
+own limits. Budget timestamps, herd pauses and the breaker ledger and latch
+persist under `~/.caco/`, so a restart is not a fresh allowance.
+
 ### Copilot-CLI Configuration
 
 Caco wraps the Copilot SDK which wraps Copilot-CLI. You can configure Copilot-CLI behavior, and Caco agents can help set these up:

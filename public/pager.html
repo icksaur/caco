@@ -71,6 +71,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 .send[hidden] { display: none; }
 /* Its own line: a long error between two buttons overflows a narrow screen. */
 .card-msg { font-size: 14px; color: #d89; margin-top: 10px; }
+  .safety-notice { font-size: 14px; color: #f0b0a0; border-left: 3px solid #c55; padding: 6px 10px; margin-bottom: 10px; white-space: pre-wrap; }
 
 .empty { text-align: center; color: #666; font-size: 15px; padding: 56px 0; }
 .truncated { text-align: center; color: #777; font-size: 13px; padding: 8px 0; }
@@ -399,12 +400,18 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 
   function sendTo(entry, text) {
     if (bridge) return bridge.send(entry.key, text);
-    return post('/api/sessions/' + encodeURIComponent(entry.sessionId) + '/messages', { prompt: text });
+    // origin 'user' marks a human turn (spec-runaway-safety).
+    return post('/api/sessions/' + encodeURIComponent(entry.sessionId) + '/messages', { prompt: text, origin: 'user' });
   }
 
   function dismissAt(entry) {
     if (bridge) return bridge.dismiss(entry.key);
     return post('/api/sessions/' + encodeURIComponent(entry.sessionId) + '/pager-dismiss');
+  }
+
+  // What a card was built from: its offer, plus its safety notice if any.
+  function offerKey(entry) {
+    return (entry.options || []).join('\u0000') + (entry.safetyNotice ? '\u0001' + entry.safetyNotice.at : '');
   }
 
   function renderCard(entry) {
@@ -414,7 +421,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     card.setAttribute('data-session', keyOf(entry));
     // The offer these buttons were built from. A kept card is not rebuilt, so
     // this is how a later render notices its options no longer match the server.
-    card.setAttribute('data-offer', (entry.options || []).join('\u0000'));
+    card.setAttribute('data-offer', offerKey(entry));
 
     var head = el('div', 'card-head');
     if (entry.instanceName) head.appendChild(el('span', 'inst', entry.instanceName));
@@ -426,6 +433,8 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     card.appendChild(head);
 
     if (entry.cwd) card.appendChild(el('div', 'cwd', entry.cwd));
+    // A runaway-safety stop (spec-runaway-safety): its own text, separate from any offer.
+    if (entry.safetyNotice) card.appendChild(el('div', 'safety-notice', entry.safetyNotice.message));
 
     var msg = el('span', 'card-msg', '');
     var buttons = [];
@@ -500,7 +509,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 
     // The well is defensive about entry.options: the server only ever lists a
     // session holding an offer, so a card without options cannot reach the board.
-    if ((entry.options || []).length > 0) {
+    if ((entry.options || []).length > 0 || entry.safetyNotice) {
       var wrap = el('div', 'well-wrap');
       var well = el('textarea', 'well');
       well.rows = 1;
@@ -742,7 +751,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     if (when) when.textContent = relTime(entry.idleAt);
     var cwd = card.querySelector('.cwd');
     if (cwd && entry.cwd) cwd.textContent = entry.cwd;
-    if (card.getAttribute('data-offer') !== (entry.options || []).join('\u0000')) markStale(card);
+    if (card.getAttribute('data-offer') !== offerKey(entry)) markStale(card);
   }
 
   /**

@@ -172,6 +172,43 @@ function cleanWake(v: unknown): WakeOverview | undefined {
   }) as WakeOverview;
 }
 
+/** Runaway-safety fields (spec-runaway-safety): optional and never fatal; a
+ *  malformed value is dropped. */
+function cleanSafetyNotice(v: unknown): OverviewEntry['safetyNotice'] {
+  if (!isObj(v)) return undefined;
+  const { layer, message, at } = v;
+  if (layer !== 1 && layer !== 2 && layer !== 3 && layer !== 4) return undefined;
+  if (typeof message !== 'string' || message.length > 1000 || typeof at !== 'string' || at.length > 40) return undefined;
+  return { layer, message, at };
+}
+
+function cleanHerdPause(v: unknown): OverviewEntry['herdWakePaused'] {
+  if (!isObj(v) || typeof v.at !== 'string' || v.at.length > 40 || typeof v.signature !== 'string' || v.signature.length > 10_000) return undefined;
+  return { at: v.at, signature: v.signature };
+}
+
+function cleanBreaker(v: unknown): SessionOverview['safety'] {
+  if (!isObj(v) || !isObj(v.breaker)) return undefined;
+  const b = v.breaker;
+  const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
+  const limits = isObj(b.limits) ? { perHour: n(b.limits.perHour), perDay: n(b.limits.perDay) } : null;
+  const hour = n(b.hourCredits);
+  const day = n(b.dayCredits);
+  if (typeof b.latched !== 'boolean' || hour === null || day === null || !limits || limits.perHour === null || limits.perDay === null) return undefined;
+  return {
+    breaker: {
+      latched: b.latched,
+      humanAllowed: b.humanAllowed === true,
+      ...(b.window === 'hour' || b.window === 'day' ? { window: b.window } : {}),
+      ...(typeof b.trippedAt === 'string' && b.trippedAt.length <= 40 ? { trippedAt: b.trippedAt } : {}),
+      ...(Number.isSafeInteger(b.trip) ? { trip: b.trip as number } : {}),
+      hourCredits: hour,
+      dayCredits: day,
+      limits: { perHour: limits.perHour, perDay: limits.perDay },
+    },
+  };
+}
+
 function cleanEntry(v: unknown, inst: { id: string; name: string }): OverviewEntry {
   const e = obj(v, 'bad entry');
   const sessionId = id(e.sessionId, 'bad entry');
@@ -220,6 +257,9 @@ function cleanEntry(v: unknown, inst: { id: string; name: string }): OverviewEnt
     herd,
     duplicateOn: e.duplicateOn === undefined ? undefined : arr(e.duplicateOn, 'bad entry', 50).map(x => str(x, 'bad entry', 200)),
     lastHumanAt: optStr(e.lastHumanAt, 'bad entry', 40),
+    autoTurns1h: typeof e.autoTurns1h === 'number' && Number.isSafeInteger(e.autoTurns1h) && e.autoTurns1h > 0 ? e.autoTurns1h : undefined,
+    safetyNotice: cleanSafetyNotice(e.safetyNotice),
+    herdWakePaused: cleanHerdPause(e.herdWakePaused),
     lastActivityAt: optStr(e.lastActivityAt, 'bad entry', 40),
     context: cleanContext(e.context),
   }) as OverviewEntry;
@@ -255,6 +295,8 @@ export function validateOverviewPayload(v: unknown): { ok: true; value: SessionO
     // Optional and never fatal: a malformed usage summary is dropped, the peer kept.
     const usage = cleanUsage(o.usage);
     if (usage) value.usage = usage;
+    const safety = cleanBreaker(o.safety);
+    if (safety) value.safety = safety;
     return { ok: true, value };
   } catch (e) {
     if (e instanceof Invalid) return { ok: false, reason: e.message };

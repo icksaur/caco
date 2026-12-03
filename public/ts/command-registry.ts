@@ -574,7 +574,7 @@ async function invokeSkill(sessionId: string, name: string, input: string, origi
     const res = await fetch(`/api/sessions/${sessionId}/skill-invoke`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, input }),
+      body: JSON.stringify({ name, input, origin: 'user' }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({ error: 'Skill invocation failed' }));

@@ -147,7 +147,7 @@ describe('the free-text well', () => {
 
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe('/api/sessions/sess-abc/messages');
-    expect(posts[0].body).toEqual({ prompt: 'do something else' });
+    expect(posts[0].body).toEqual({ prompt: 'do something else', origin: 'user' });
     expect(cards()).toHaveLength(0);
   });
 
@@ -305,7 +305,7 @@ describe('clicking an option stages it into the card', () => {
     await flush();
 
     expect(posts).toHaveLength(1);
-    expect(posts[0].body).toEqual({ prompt: 'Do the first thing' });
+    expect(posts[0].body).toEqual({ prompt: 'Do the first thing', origin: 'user' });
     expect(cards()).toHaveLength(0);
   });
 });
@@ -804,5 +804,21 @@ describe('offer todos on the card (spec-offer-todos)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// spec-runaway-safety A6: a safety stop is its own card text, with a well to answer it.
+describe('safety notice card', () => {
+  it('shows the notice text (as text) on a card without options and sends a human turn', async () => {
+    const message = 'Automatic turns paused: <b>not html</b>';
+    await deliver(view([entry({ options: [], safetyNotice: { layer: 3, message, at: new Date().toISOString() } })]));
+    const note = cards()[0].querySelector('.safety-notice')!;
+    expect(note.textContent).toBe(message);
+    expect(note.querySelector('b')).toBeNull();
+    expect(cards()[0].querySelectorAll('.option')).toHaveLength(0);
+    await type('carry on');
+    sendBtn()!.click();
+    await flush();
+    expect(posts[0].body).toEqual({ prompt: 'carry on', origin: 'user' });
   });
 });

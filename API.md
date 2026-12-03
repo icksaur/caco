@@ -103,6 +103,12 @@ loads from disk as usual; the payload adds
 `heldElsewhere: { client?: "vscode-agent-host", message: "string" }`, and the
 client shows `message` in the chat after the history.
 
+The payload also carries runaway-safety state (docs/spec-runaway-safety.md):
+`safetyNotice` (`{ layer, message, at }` or null), the session's standing
+stop, which the client renders in the chat after the history; and
+`costBreaker`, the instance breaker state (see Cost Breaker below), so a
+reloaded page shows a tripped breaker.
+
 **POST /api/sessions/:id/rotate** - Rotate (front-truncate) session history
 
 Shrinks a long-lived session's append-only `events.jsonl` so the SDK's resume (which reads the whole file) stays fast. Retains `session.start` + everything from the last compaction summary onward; the pruned head is moved to `events-archive.jsonl` (still full-text searchable). The truncated file is verified by a real SDK load before the swap, and the original is restored on any failure. Refused (409) when the session is active, busy, already rotating, or too small to benefit.
@@ -294,7 +300,8 @@ Body:
 ```json
 {
   "name": "code-review",
-  "input": "check reliability"
+  "input": "check reliability",
+  "origin": "'user' (optional; the Caco client sends it, which makes the skill turn a human turn)"
 }
 ```
 
@@ -322,7 +329,8 @@ Returns: `{ "ok": true, "sessionId": "uuid" }`
   "scheduleSlug": "string (optional, for scheduler-originated messages)",
   "notAfter": "ISO time (optional, scheduler messages only; 410 EXPIRED if not admitted by then)",
   "correlationId": "string (required for agent calls)",
-  "takeover": "string (optional, human sends only: the takeoverToken from a SESSION_IN_USE 409)"
+  "takeover": "string (optional, human sends only: the takeoverToken from a SESSION_IN_USE 409)",
+  "origin": "'user' (optional; sent only by the Caco chat form and the pager. With no source it marks a human turn)"
 }
 ```
 Returns: `{ ok: true, sessionId: "uuid", correlationId: "turn id" }`
@@ -356,6 +364,35 @@ has loaded is never checked (docs/spec-session-in-use.md).
 with 409 for a herd child. It runs as a new root turn, persisted with a
 `[peer:<instanceName>/<session8>]` prefix. `fromPeer` is an unauthenticated
 label and authorizes nothing (docs/spec-peer-session-tools.md).
+
+**Runaway safety (docs/spec-runaway-safety.md).** Every send is admitted once,
+before any side effect (offers, counters, applet state are left alone on a
+refusal). A **human turn** is a send with `origin: 'user'` and no `source`
+(steering included); everything else is an **automatic turn**, including a send
+with neither field, continuations, retries and SDK resends of a human turn.
+
+**429 `AUTO_TURN_BUDGET`.** The session ran its automatic-turn budget for the
+rolling hour (default 20), or the instance ran its burst limit (default 120
+across all sessions). Human turns are never refused here, and one resets the
+session's window. Sets a `Retry-After` header.
+
+```json
+{ "error": "Automatic turns paused: ...", "code": "AUTO_TURN_BUDGET", "retryAfterSec": 1740 }
+```
+
+**503 `COST_BREAKER`.** The instance cost breaker is tripped. Automatic turns
+are refused until automation is resumed; human turns are refused until the user
+allows them (see Cost Breaker).
+
+```json
+{ "error": "Cost breaker tripped: ...", "code": "COST_BREAKER" }
+```
+
+A wake refused either way records `lastResult: "skipped"` and advances to its
+next slot; a herd wake is not delivered and does not count toward the herd stall
+limit; restart-resume keeps a session refused before posting in its marker and
+drops one refused after posting. The client shows a human send's refusal in the
+chat and puts the text back, as for `SESSION_IN_USE`.
 
 Response streams via WebSocket (not SSE).
 
@@ -959,7 +996,8 @@ Returns:
       "cwd": "/home/you/repo",
       "kind": "interactive",
       "idleAt": "2026-08-03T10:00:00.000Z",
-      "options": ["Fix the failing test", "Add a regression test"]
+      "options": ["Fix the failing test", "Add a regression test"],
+      "safetyNotice": { "layer": 3, "message": "Automatic turns paused: ...", "at": "2026-08-03T09:58:00.000Z" }
     }
   ],
   "waitingTruncated": false,
@@ -997,6 +1035,11 @@ session held a fresh pager offer when the event was appended. `glyph` is the pin
 when the session has one. `now` is the server clock, so event ages are computed on
 one clock. Every idle-feed append bumps `version`, so a parked request wakes on it.
 Older servers omit these three fields.
+
+A waiting card is either a fresh offer or a runaway-safety stop
+(`safetyNotice`, docs/spec-runaway-safety.md). A stop card may have no
+`options`; it is dismissed like an offer and leaves the board when a human turn
+clears the notice. A herd child's stop is shown too.
 
 **Always a full snapshot**, never a delta — so a missed update costs at most 10s of
 staleness and can never leave a client's board wrong. `waiting` is capped at 50
@@ -1115,6 +1158,14 @@ Any other `show` value (including the removed `attention`) is 400.
   when it could not be computed or from an older peer (spec-usage-month).
 - `wake.nextIsFinal: true` means the next fire will be the final one under the
   wake expiry rule (only while the loop is enabled and the wake is not paused).
+- Runaway safety (docs/spec-runaway-safety.md), per entry: `autoTurns1h`
+  (automatic turns admitted in the last hour, absent when 0), `safetyNotice`
+  (`{ layer, message, at }`, the standing stop) and `herdWakePaused`
+  (`{ at, signature }`, a herd parent whose automatic wakes are paused).
+  `show=waiting` also lists an idle session with a `safetyNotice`. Per
+  instance, `safety.breaker` (top level, and on each `instances[i]` for
+  `scope=all`) is the cost breaker state with both window totals. Older peers
+  omit these fields.
 - The r5 judgment fields (`flags`, `tier`, `primaryFlag`, `ask`,
   `counts.omittedFlagged`/`full`/`compact`) and the `CACO_OVERVIEW_*`
   threshold env vars are gone (`CACO_OVERVIEW_TOOL_MAX_BYTES` stays).
@@ -1142,6 +1193,34 @@ Any other `show` value (including the removed `attention`) is 400.
 
 Entries are ordered by `lastActivityAt` (newest first; missing sorts oldest),
 then `key`. Excerpts are untrusted text.
+
+## Cost Breaker
+
+The instance cost breaker (docs/spec-runaway-safety.md, Layer 4). Spend is fed
+live from each turn's `assistant.usage` and summed over a rolling hour and a
+rolling day; at either limit the breaker latches.
+
+**GET /api/cost-breaker** - Current state
+
+```json
+{
+  "latched": true, "humanAllowed": false, "trippedAt": "2026-12-03T10:00:00.000Z",
+  "window": "hour", "trip": 1, "hourCredits": 5003.1, "dayCredits": 5003.1,
+  "limits": { "perHour": 5000, "perDay": 30000 }
+}
+```
+
+**POST /api/cost-breaker/allow-human** - Let human turns through while automation
+stays blocked. Idempotent per trip. Returns `{ ok: true, changed, state }`.
+
+**POST /api/cost-breaker/reset** - Resume automation. Refused with
+409 `COST_BREAKER_OVER_LIMIT` (`{ hourCredits, limit }`) while the hourly window
+is still over its limit. Spend history is kept. Logged with the client and time.
+Returns `{ ok: true, changed, state }`.
+
+Both actions require a browser `Origin` header from this server's own origin,
+so a session's own tools cannot clear the breaker; requests without one get 403.
+Changes are pushed as the `caco.costBreaker` global event.
 
 ## Session Migration
 
@@ -1705,6 +1784,10 @@ Common SDK event types inside `event.type`:
 - `caco.embed` - Media embed queued for rendering
 - `caco.context` - Session context changed
 - `caco.embed` - Render an embedded media iframe
+- `caco.safety` - A runaway-safety stop on this session: `{ layer, message, at }`, or `{ cleared: true }` when a human turn clears it
+
+Global events include `caco.costBreaker` (the Cost Breaker state, on trip,
+allow and reset).
 
 **GlobalEvent wrapper**:
 ```json

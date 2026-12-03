@@ -21,6 +21,7 @@ import { disabledToolNames } from './tool-registry.js';
 import { getInstanceIdentity } from './instance-identity.js';
 import { AUTO_ARCHIVE_FOLDER, WAKE_EXPIRE_MS } from './config.js';
 import type { OverviewInputs, OverviewSessionInput } from './session-overview.js';
+import { autoTurns1h } from './dispatch-admission.js';
 
 export type OverviewContextMode = 'brief' | 'full' | 'none';
 
@@ -38,6 +39,8 @@ export interface OverviewSources {
   pendingTools(sessionId: string): number;
   currentIntent(sessionId: string, meta: SessionMeta | null): string | undefined;
   retryAttempt(sessionId: string): number | undefined;
+  /** Automatic turns admitted in the last hour (spec-runaway-safety). */
+  autoTurns1h?(sessionId: string): number;
   readTails(items: Array<{ sessionId: string; busy: boolean }>): Promise<Map<string, TailResult>>;
   wakeLoopEnabled(): boolean;
 }
@@ -58,6 +61,7 @@ export function realOverviewSources(): OverviewSources {
     pendingTools: id => sessionManager.getPendingTools(id).length,
     currentIntent: (id, meta) => getCurrentIntent(id, meta ?? undefined) || undefined,
     retryAttempt: id => pendingTransientRetryAttempt(id),
+    autoTurns1h: id => autoTurns1h(id),
     readTails: items => readSessionTails(items),
     wakeLoopEnabled: () => !disabledToolNames().has('caco_wake'),
   };
@@ -79,6 +83,8 @@ export async function collectOverviewInputs(src: OverviewSources, opts: { contex
     }
     const attempt = src.retryAttempt(sessionId);
     if (attempt !== undefined) s.retryAttempt = attempt;
+    const auto = src.autoTurns1h?.(sessionId);
+    if (auto) s.autoTurns1h = auto;
     sessions.push(s);
   }
   if (context !== 'none') {

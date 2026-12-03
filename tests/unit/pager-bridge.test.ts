@@ -50,7 +50,7 @@ describe('origins (P2)', () => {
 describe('actionRequest (P3)', () => {
   it('maps send and dismiss to the same routes as pager.html', () => {
     expect(actionRequest({ type: BRIDGE.ACTION, reqId: 'r', action: 'send', sessionId: 's1', text: 'hi' }))
-      .toEqual({ url: '/api/sessions/s1/messages', body: { prompt: 'hi' } });
+      .toEqual({ url: '/api/sessions/s1/messages', body: { prompt: 'hi', origin: 'user' } });
     expect(actionRequest({ type: BRIDGE.ACTION, reqId: 'r', action: 'dismiss', sessionId: 's1' }))
       .toEqual({ url: '/api/sessions/s1/pager-dismiss', body: {} });
   });
@@ -149,7 +149,7 @@ describe('installPagerBridge (P2, P3)', () => {
     h.send({ type: BRIDGE.ACTION, reqId: 'r1', action: 'send', sessionId: 's1', text: 'Ship it' });
     await h.flush();
     expect(fetchFn).toHaveBeenCalledWith('/api/sessions/s1/messages', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ prompt: 'Ship it' }),
+      method: 'POST', body: JSON.stringify({ prompt: 'Ship it', origin: 'user' }),
     }));
     expect(h.posted).toEqual([{ msg: { type: BRIDGE.RESULT, reqId: 'r1', ok: true, status: 200 }, origin: 'http://localhost:53000' }]);
   });

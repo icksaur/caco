@@ -432,6 +432,26 @@ describe('ChatViewController', () => {
       expect(vi.mocked(historyLoader.load).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(showInChatNotice).mock.invocationCallOrder[0]);
     });
 
+    // spec-runaway-safety A6: a standing safety notice and a tripped breaker show on history load.
+    it('activateSession replays the safety notice after history loads and shows the breaker toast', async () => {
+      vi.mocked(fetchWithTimeout).mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          sessionId: 'stopped', cwd: '/t', isBusy: false,
+          safetyNotice: { layer: 3, message: 'Automatic turns paused', at: '2026-12-03T00:00:00Z' },
+          costBreaker: { latched: true, humanAllowed: false, trip: 1, window: 'hour', hourCredits: 5100, dayCredits: 5100, limits: { perHour: 5000, perDay: 30000 } },
+        }),
+      } as unknown as Response);
+
+      await cvc.activateSession('stopped');
+
+      expect(showInChatNotice).toHaveBeenCalledWith('stopped', 'Automatic turns paused');
+      expect(vi.mocked(historyLoader.load).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(showInChatNotice).mock.invocationCallOrder[0]);
+      expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/^Cost breaker tripped/), expect.objectContaining({
+        actions: [expect.objectContaining({ label: 'Allow my messages' }), expect.objectContaining({ label: 'Resume automation' })],
+      }));
+    });
+
     it('restores the raw prompt with whitespace intact into an empty input', () => {
       vi.mocked(getActiveSessionId).mockReturnValue('s1');
       const ta = textarea('');

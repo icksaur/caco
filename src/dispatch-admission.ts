@@ -9,7 +9,8 @@
  * the breaker ledger and latch are persisted and restored.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
+import { renameWithRetry } from './fs-retry.js';
 import { join } from 'path';
 import { AutoTurnBudget, type AutoTurnLimits, type AutoTurnSnapshot } from './auto-turn-budget.js';
 import { CostBreaker, DEFAULT_DISPATCH_ESTIMATE, priceTurn, type BreakerLimits, type BreakerSnapshot, type BreakerState } from './cost-breaker.js';
@@ -78,7 +79,7 @@ export function onBreakerChange(fn: ((s: BreakerState) => void) | null): void {
 function writeAtomic(file: string, data: unknown): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(data));
-  try { renameSync(tmp, file); } catch (e) { try { unlinkSync(tmp); } catch { /* ignore */ } throw e; }
+  try { renameWithRetry(tmp, file); } catch (e) { try { unlinkSync(tmp); } catch { /* ignore */ } throw e; }
 }
 
 function readJson<T>(file: string): T | null {

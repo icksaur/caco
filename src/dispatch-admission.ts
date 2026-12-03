@@ -1,0 +1,276 @@
+/**
+ * Dispatch admission (spec-runaway-safety): the one gate every SDK send path
+ * calls before its side effects. It applies Layer 3 (automatic-turn budget,
+ * per session and per instance) and Layer 4 (cost breaker), reserving budget
+ * atomically, and records a safety notice on every stop.
+ *
+ * State is in memory until `initRunawaySafety` points it at STORAGE_ROOT (server
+ * boot, before any boot producer runs); from then on the budget timestamps and
+ * the breaker ledger and latch are persisted and restored.
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'fs';
+import { join } from 'path';
+import { AutoTurnBudget, type AutoTurnLimits, type AutoTurnSnapshot } from './auto-turn-budget.js';
+import { CostBreaker, DEFAULT_DISPATCH_ESTIMATE, priceTurn, type BreakerLimits, type BreakerSnapshot, type BreakerState } from './cost-breaker.js';
+import { setSafetyNotice, clearSafetyNotice } from './safety-notice.js';
+import { extractProperty } from './sdk-normalizer.js';
+import type { PricedModel } from './usage-metrics.js';
+
+export type DispatchKind = 'human' | 'auto';
+
+export type Admission =
+  | { ok: true }
+  | { ok: false; status: 429; code: 'AUTO_TURN_BUDGET'; message: string; retryAfterSec: number }
+  | { ok: false; status: 503; code: 'COST_BREAKER'; message: string };
+
+export type Refusal = Exclude<Admission, { ok: true }>;
+
+/** Defaults (spec-runaway-safety). */
+export const DEFAULT_AUTO_TURNS_PER_HOUR = 20;
+export const DEFAULT_AUTO_TURNS_INSTANCE_PER_HOUR = 120;
+export const DEFAULT_COST_BREAKER_CREDITS_PER_HOUR = 5000;
+export const DEFAULT_COST_BREAKER_CREDITS_PER_DAY = 30000;
+
+export interface SafetyLimits extends AutoTurnLimits, BreakerLimits {}
+
+/** Limit preferences, read from web-preferences.json. */
+export interface SafetyPrefs {
+  autoTurnsPerHour?: unknown;
+  autoTurnsInstancePerHour?: unknown;
+  costBreakerCreditsPerHour?: unknown;
+  costBreakerCreditsPerDay?: unknown;
+}
+
+function nonNegative(v: unknown): number | undefined {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+/** Preference, then env var, then default. 0 disables a limit. */
+export function resolveSafetyLimits(prefs: SafetyPrefs | null | undefined, env: NodeJS.ProcessEnv = process.env): SafetyLimits {
+  const pick = (pref: unknown, envName: string, def: number) => nonNegative(pref) ?? nonNegative(env[envName]) ?? def;
+  return {
+    perSession: pick(prefs?.autoTurnsPerHour, 'CACO_AUTO_TURNS_PER_HOUR', DEFAULT_AUTO_TURNS_PER_HOUR),
+    instance: pick(prefs?.autoTurnsInstancePerHour, 'CACO_AUTO_TURNS_INSTANCE_PER_HOUR', DEFAULT_AUTO_TURNS_INSTANCE_PER_HOUR),
+    perHour: pick(prefs?.costBreakerCreditsPerHour, 'CACO_COST_BREAKER_CREDITS_PER_HOUR', DEFAULT_COST_BREAKER_CREDITS_PER_HOUR),
+    perDay: pick(prefs?.costBreakerCreditsPerDay, 'CACO_COST_BREAKER_CREDITS_PER_DAY', DEFAULT_COST_BREAKER_CREDITS_PER_DAY),
+  };
+}
+
+let limitsProvider: () => SafetyLimits = () => resolveSafetyLimits(null);
+let now: () => number = () => Date.now();
+let breakerListener: ((s: BreakerState) => void) | null = null;
+let storeDir: string | null = null;
+let breakerTimer: ReturnType<typeof setTimeout> | null = null;
+let lastBreakerLatchJson = 'null';
+
+/** Where the limits come from (preferences + env). */
+export function setSafetyLimitsProvider(p: () => SafetyLimits): void {
+  limitsProvider = p;
+}
+
+/** Breaker state changes (trip, allow, reset), for the global client push. */
+export function onBreakerChange(fn: ((s: BreakerState) => void) | null): void {
+  breakerListener = fn;
+}
+
+function writeAtomic(file: string, data: unknown): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data));
+  try { renameSync(tmp, file); } catch (e) { try { unlinkSync(tmp); } catch { /* ignore */ } throw e; }
+}
+
+function readJson<T>(file: string): T | null {
+  try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch { return null; }
+}
+
+const budgetFile = () => join(storeDir!, 'auto-turns.json');
+const breakerFile = () => join(storeDir!, 'cost-breaker.json');
+
+function persistBudget(s: AutoTurnSnapshot): void {
+  if (!storeDir) return;
+  try { writeAtomic(budgetFile(), s); } catch (e) {
+    console.warn(`[SAFETY] could not persist the automatic-turn budget: ${(e as Error)?.name ?? 'error'}`);
+  }
+}
+
+function writeBreaker(): void {
+  if (!storeDir) return;
+  try { writeAtomic(breakerFile(), breaker.snapshot()); } catch (e) {
+    console.warn(`[SAFETY] could not persist the cost breaker: ${(e as Error)?.name ?? 'error'}`);
+  }
+}
+
+/** Latch changes are written at once; ledger growth is batched (at most every 2 s). */
+function persistBreaker(s: BreakerSnapshot): void {
+  if (!storeDir) return;
+  const latchJson = JSON.stringify(s.latch) + String(s.dayAcknowledged ?? false);
+  if (latchJson !== lastBreakerLatchJson) {
+    lastBreakerLatchJson = latchJson;
+    if (breakerTimer) { clearTimeout(breakerTimer); breakerTimer = null; }
+    writeBreaker();
+    return;
+  }
+  if (breakerTimer) return;
+  breakerTimer = setTimeout(() => { breakerTimer = null; writeBreaker(); }, 2000);
+  (breakerTimer as { unref?: () => void }).unref?.();
+}
+
+export const autoTurnBudget = new AutoTurnBudget({ now: () => now(), persist: persistBudget });
+export const breaker = new CostBreaker({
+  now: () => now(),
+  limits: () => { const l = limitsProvider(); return { perHour: l.perHour, perDay: l.perDay }; },
+  persist: persistBreaker,
+  onTrip: s => {
+    console.warn(`[SAFETY] layer=4 cost breaker tripped (${s.window} window): hour=${s.hourCredits} day=${s.dayCredits} credits, limits ${s.limits.perHour}/h ${s.limits.perDay}/day`);
+    breakerListener?.(s);
+  },
+});
+
+/**
+ * Restore persisted state from `dir` and persist there from now on. Call at
+ * boot before restart-resume, the herd boot scan and wakes.
+ */
+export function initRunawaySafety(dir: string, opts: { now?: () => number } = {}): void {
+  if (opts.now) now = opts.now;
+  mkdirSync(dir, { recursive: true });
+  storeDir = null;
+  autoTurnBudget.load(readJson<AutoTurnSnapshot>(join(dir, 'auto-turns.json')));
+  breaker.load(readJson<BreakerSnapshot>(join(dir, 'cost-breaker.json')));
+  storeDir = dir;
+  const snap = breaker.snapshot();
+  lastBreakerLatchJson = JSON.stringify(snap.latch) + String(snap.dayAcknowledged ?? false);
+  // A limit lowered while the server was down still trips on the restored ledger.
+  breaker.evaluate();
+  const s = breaker.state();
+  if (s.latched) console.warn(`[SAFETY] cost breaker is latched since ${s.trippedAt} (${s.window} window)`);
+}
+
+/** Test seam: forget persisted location and state. */
+export function _resetRunawaySafety(opts: { now?: () => number } = {}): void {
+  if (breakerTimer) { clearTimeout(breakerTimer); breakerTimer = null; }
+  storeDir = null;
+  now = opts.now ?? (() => Date.now());
+  limitsProvider = () => resolveSafetyLimits(null);
+  lastBreakerLatchJson = 'null';
+  autoTurnBudget.load(null);
+  breaker.load(null);
+  lastPriced.clear();
+}
+
+export function breakerState(): BreakerState {
+  return breaker.state();
+}
+
+function budgetMessage(scope: 'session' | 'instance', limit: number, retryAfterSec: number): string {
+  const mins = Math.max(1, Math.ceil(retryAfterSec / 60));
+  return scope === 'session'
+    ? `Automatic turns paused: this session ran ${limit} turns in the last hour that no one asked for. Send a message to continue; automation resumes in about ${mins} min.`
+    : `Automatic turns paused: this Caco instance ran ${limit} automatic turns in the last hour. Send a message to continue this session; automation resumes in about ${mins} min.`;
+}
+
+const BREAKER_MESSAGE_AUTO = 'Cost breaker tripped: Caco spent more than its limit, so automatic turns are stopped. Use "Allow my messages" to keep working or "Resume automation" once spending is back under the hourly limit.';
+const BREAKER_MESSAGE_HUMAN = 'Cost breaker tripped: Caco spent more than its limit. Choose "Allow my messages" to send anyway.';
+
+function breakerRefusal(sessionId: string, kind: DispatchKind): Refusal {
+  const s = breaker.state();
+  const message = kind === 'human' ? BREAKER_MESSAGE_HUMAN : BREAKER_MESSAGE_AUTO;
+  if (setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO)) {
+    console.warn(`[SAFETY] session=${sessionId.slice(0, 8)} layer=4 ${kind} turn refused: breaker latched (${s.window}) hour=${s.hourCredits} day=${s.dayCredits}`);
+  }
+  return { ok: false, status: 503, code: 'COST_BREAKER', message };
+}
+
+/**
+ * Admit one dispatch. Call right before the send path's first side effect.
+ * An admitted automatic turn reserves budget at once; a human turn resets the
+ * session's budget window and clears its safety notice.
+ */
+export function admitDispatch(sessionId: string, kind: DispatchKind): Admission {
+  if (breaker.refuses(kind)) return breakerRefusal(sessionId, kind);
+  if (kind === 'human') {
+    autoTurnBudget.resetSession(sessionId);
+    clearSafetyNotice(sessionId);
+    return { ok: true };
+  }
+  const limits = limitsProvider();
+  const check = autoTurnBudget.check(sessionId, limits);
+  if (!check.ok) {
+    const message = budgetMessage(check.scope, check.limit, check.retryAfterSec);
+    if (setSafetyNotice(sessionId, 3, message.replace(/ in about \d+ min\./, ' within the hour.'))) {
+      console.warn(`[SAFETY] session=${sessionId.slice(0, 8)} layer=3 automatic turn refused: ${check.scope} count=${check.count} limit=${check.limit}`);
+    }
+    return { ok: false, status: 429, code: 'AUTO_TURN_BUDGET', message, retryAfterSec: check.retryAfterSec };
+  }
+  autoTurnBudget.reserve(sessionId);
+  return { ok: true };
+}
+
+/** The final breaker check right before the SDK send, after any async preparation. */
+export function finalBreakerCheck(sessionId: string, kind: DispatchKind): Admission {
+  return breaker.refuses(kind) ? breakerRefusal(sessionId, kind) : { ok: true };
+}
+
+/** Whether an automatic turn would be admitted now, without reserving (restart-resume). */
+export function wouldAdmitAuto(sessionId: string): boolean {
+  return !breaker.refuses('auto') && autoTurnBudget.check(sessionId, limitsProvider()).ok;
+}
+
+/** Automatic turns admitted for the session in the last hour (overview). */
+export function autoTurns1h(sessionId: string): number {
+  return autoTurnBudget.count(sessionId);
+}
+
+const lastPriced = new Map<string, number>();
+
+/** Feed one priced turn into the breaker (live `assistant.usage`). */
+export function recordTurnSpend(sessionId: string, turnId: string | null, credits: number): void {
+  if (credits > 0) lastPriced.set(sessionId, credits);
+  if (breaker.record(turnId, credits)) setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO);
+}
+
+function tokens(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+}
+
+/** Price one live `assistant.usage` event and feed it to the breaker, deduplicated
+ *  by the event id. A turn with no model id or no rates is priced at the most
+ *  expensive known rate. */
+export function recordUsageEvent(sessionId: string, event: { id?: unknown; data?: unknown }, models: readonly PricedModel[]): void {
+  const prop = <T>(key: string): T | undefined => extractProperty<T>(event as Parameters<typeof extractProperty>[0], key);
+  const input = tokens(prop('inputTokens'));
+  const cached = tokens(prop('cacheReadTokens'));
+  const model = prop<string>('model');
+  const credits = priceTurn({
+    model: typeof model === 'string' && model ? model : null,
+    freshInputTokens: Math.max(0, input - cached),
+    cachedTokens: cached,
+    outputTokens: tokens(prop('outputTokens')),
+  }, models);
+  const id = typeof event.id === 'string' && event.id ? event.id : null;
+  recordTurnSpend(sessionId, id, credits);
+}
+
+/** A dispatch reached the SDK but reported no usage: count an estimate. */
+export function recordDispatchEstimate(sessionId: string): void {
+  if (breaker.record(null, lastPriced.get(sessionId) ?? DEFAULT_DISPATCH_ESTIMATE)) setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO);
+}
+
+export function allowHumanTurns(): { changed: boolean; state: BreakerState } {
+  const r = breaker.allowHuman();
+  const state = breaker.state();
+  if (r.changed) breakerListener?.(state);
+  return { changed: r.changed, state };
+}
+
+export function resetBreaker(client: string): { ok: true; changed: boolean; state: BreakerState } | { ok: false; hourCredits: number; limit: number } {
+  const r = breaker.reset();
+  if (!r.ok) return r;
+  const state = breaker.state();
+  if (r.changed) {
+    console.warn(`[SAFETY] layer=4 cost breaker reset for automation by client=${client} at ${new Date(now()).toISOString()} hour=${state.hourCredits} day=${state.dayCredits}`);
+    breakerListener?.(state);
+  }
+  return { ok: true, changed: r.changed, state };
+}

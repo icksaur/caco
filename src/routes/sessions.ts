@@ -43,6 +43,7 @@ import { skillToolEnabled } from '../tool-registry.js';
 import { wakeManager } from '../wake-runtime.js';
 import { summarizeWake } from '../wake-core.js';
 import { sessionHeldViewMessage, copySdkSessionTree } from '../session-in-use.js';
+import { breakerState } from '../dispatch-admission.js';
 
 /** Written into an export's caco/<id>/ when the export also deletes the source
  *  (a migration). Import consumes it (spec-session-wake). */
@@ -370,6 +371,10 @@ router.post('/sessions/:sessionId/resume', async (req: Request, res: Response) =
       appletPanelVisible: meta?.appletPanelVisible ?? true,
       throughput: throughputSnapshot(result.sessionId),
       eventVersion: getEventVersion(result.sessionId),
+      // Runaway safety (spec-runaway-safety): replayed in the chat, and the
+      // instance breaker for the reconnect payload.
+      safetyNotice: meta?.safetyNotice ?? null,
+      costBreaker: breakerState(),
       ...(result.heldElsewhere && {
         heldElsewhere: { ...result.heldElsewhere, message: sessionHeldViewMessage(result.heldElsewhere.client) },
       }),
@@ -491,7 +496,7 @@ router.get('/sessions/:sessionId/skills', async (req: Request, res: Response) =>
 router.post('/sessions/:sessionId/skill-invoke', async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const requestId = (req.headers['x-request-id'] as string) || `skill-${Date.now().toString(36)}`;
-  const { name, input } = req.body as { name?: string; input?: string };
+  const { name, input, origin } = req.body as { name?: string; input?: string; origin?: unknown };
 
   if (!name?.trim()) {
     res.status(400).json({ error: 'name is required' });
@@ -536,7 +541,7 @@ router.post('/sessions/:sessionId/skill-invoke', async (req: Request, res: Respo
       await dispatchMessage(
         sessionId,
         agentPrompt,
-        { requestId, needsObservation: true, displayPrompt, humanRooted: true },
+        { requestId, needsObservation: true, displayPrompt, humanRooted: true, kind: origin === 'user' ? 'human' : 'auto' },
         { onEvent: (evt) => broadcastEvent(sessionId, evt) }
       );
       res.json({ ok: true, sessionId });

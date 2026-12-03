@@ -284,10 +284,15 @@ export function createWakeManager(deps: WakeManagerDeps) {
       if (held) finish(id, held.outcome, held.reason);
       return true;
     }
-    if (status === 409 && code === 'SESSION_IN_USE') {
-      // Open in another app (spec-session-in-use): skip this occurrence. The
-      // slot advances (unlike a busy defer) and nothing counts as a failure.
-      // A skipped final occurrence still expires the wake, as a fired one would.
+    const skipReason = status === 409 && code === 'SESSION_IN_USE' ? 'open in another app'
+      : status === 429 && code === 'AUTO_TURN_BUDGET' ? 'automatic-turn budget reached'
+      : status === 503 && code === 'COST_BREAKER' ? 'cost breaker tripped'
+      : null;
+    if (skipReason) {
+      // Open in another app (spec-session-in-use) or refused by a runaway-safety
+      // limit (spec-runaway-safety): skip this occurrence. The slot advances
+      // (unlike a busy defer) and nothing counts as a failure. A skipped final
+      // occurrence still expires the wake, as a fired one would.
       let expired = false;
       write(id, cur => {
         if (!cur || cur.lastResult !== 'running') return cur;
@@ -296,7 +301,7 @@ export function createWakeManager(deps: WakeManagerDeps) {
         restoreScheduling(next, prev);
         next.nextWakeAt = advanced;
         next.lastResult = 'skipped';
-        next.lastError = 'open in another app';
+        next.lastError = skipReason;
         if (final) {
           next.finalWakeAt = iso(now);
           if (!next.pausedReason) next.pausedReason = 'expired';
@@ -304,7 +309,7 @@ export function createWakeManager(deps: WakeManagerDeps) {
         }
         return next;
       });
-      log(`skipped ${id.slice(0, 8)}: open in another app`);
+      log(`skipped ${id.slice(0, 8)}: ${skipReason}`);
       if (expired) {
         log(`paused ${id.slice(0, 8)} (expired)`);
         deps.markUnobserved(id);

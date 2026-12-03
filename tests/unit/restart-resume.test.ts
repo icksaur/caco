@@ -188,6 +188,18 @@ describe('deliverRestartResume', () => {
     fs.read = () => { throw new Error('boom'); };
     await expect(deliverRestartResume({ fs, meta: memMeta({}), post: vi.fn(), path: P })).resolves.toBe(0);
   });
+  // spec-runaway-safety A4: typed outcomes for restart-resume.
+  it('keeps an entry refused by a safety limit before posting in the marker; drops one refused after posting', async () => {
+    const fs = memFs(three());
+    const post = vi.fn((id: string) => Promise.resolve(id === C ? 429 : 200));
+    const meta = memMeta({ [A]: {}, [B]: {}, [C]: {} });
+    const n = await deliverRestartResume({ fs, meta, post, now: () => NOW, path: P, admissible: id => id !== B });
+    expect(n).toBe(1);
+    expect(post.mock.calls.map(c => c[0])).toEqual([A, C]);
+    const kept = JSON.parse(fs.files.get(P)!);
+    expect(kept.sessions).toEqual([{ id: B, chain: 1 }]);
+    expect(kept.writtenAt).toBe(new Date(NOW).toISOString());
+  });
 });
 
 describe('wiring', () => {
@@ -200,6 +212,15 @@ describe('wiring', () => {
     expect(deliver).toBeLessThan(server.indexOf('void scanHerdsOnBoot()'));
     expect(deliver).toBeLessThan(server.indexOf('startWakeManager();'));
     expect(deliver).toBeGreaterThan(server.indexOf('listenWithFallback('));
+  });
+
+  it('restores the runaway-safety state before any boot producer (spec-runaway-safety)', () => {
+    const server = read('server.ts');
+    const init = server.indexOf('initRunawaySafety(');
+    expect(init).toBeGreaterThan(0);
+    expect(init).toBeLessThan(server.indexOf('await deliverRestartResume()'));
+    expect(init).toBeLessThan(server.indexOf('void scanHerdsOnBoot()'));
+    expect(init).toBeLessThan(server.indexOf('startWakeManager();'));
   });
 
   it('clears the chain on both human paths of the message route', () => {

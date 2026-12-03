@@ -78,6 +78,8 @@ vi.mock('../../src/idle-authority.js', () => ({ handleSessionIdle: routeMocks.ha
 vi.mock('../../src/session-history.js', () => ({ getLastAssistantMessage: routeMocks.getLastAssistantMessage }));
 vi.mock('../../src/idle-feed.js', () => ({ idleFeed: { append: routeMocks.idleFeedAppend } }));
 
+import { _resetRunawaySafety } from '../../src/dispatch-admission.js';
+
 let server: Server;
 let base: string;
 let handleIdle: (sessionId: string, ctx: { needsObservation: boolean; offerBaseline?: { at: string | null } }, correlationId?: string) => void;
@@ -96,6 +98,8 @@ afterAll(() => { server?.close(); });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Each test starts with a fresh automatic-turn budget (spec-runaway-safety).
+  _resetRunawaySafety();
   routeMocks.sessionManager.getSessionCwd.mockReturnValue('/tmp/caco-test-cwd');
   routeMocks.sessionManager.isBusy.mockReturnValue(false);
   routeMocks.sessionManager.cancelSession.mockResolvedValue({ forced: false });
@@ -658,5 +662,134 @@ describe('notAfter admission deadline (spec-restart-resume)', () => {
     expect(res.status).toBe(410);
     expect(routeMocks.sessionManager.resume).toHaveBeenCalledOnce();
     expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+});
+
+// spec-runaway-safety A4/A5 at the route: one admission before side effects.
+describe('runaway safety admission (spec-runaway-safety)', () => {
+  type Meta = { responseOptions?: string[]; responseOptionsAt?: string };
+  let meta: Meta;
+  let emitters: Array<(e: unknown) => void>;
+  const getSession = routeMocks.sessionManager.getSession as unknown as Mock;
+  let safety: typeof import('../../src/dispatch-admission.js');
+
+  beforeAll(async () => { safety = await import('../../src/dispatch-admission.js'); });
+  beforeEach(() => {
+    meta = { responseOptions: ['Approve'], responseOptionsAt: 'T0' };
+    emitters = [];
+    routeMocks.getSessionMeta.mockImplementation(() => meta);
+    routeMocks.updateSessionMeta.mockImplementation((_id: string, updater: (m: Meta) => void) => { updater(meta); return true; });
+    getSession.mockImplementation(() => ({ on: (cb: (e: unknown) => void) => { emitters.push(cb); return () => {}; } }));
+  });
+  afterEach(() => {
+    routeMocks.getSessionMeta.mockImplementation(() => null);
+    getSession.mockImplementation(() => null);
+  });
+  const exhaust = (id = 's1') => { for (let i = 0; i < 20; i++) expect(safety.admitDispatch(id, 'auto').ok).toBe(true); };
+
+  it('refuses an automatic turn over budget with 429 before any side effect (A4)', async () => {
+    exhaust();
+    const res = await postJson('/sessions/s1/messages', { prompt: 'wake', source: 'system' });
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: 'AUTO_TURN_BUDGET', retryAfterSec: expect.any(Number) });
+    expect(res.headers.get('retry-after')).toBe(String(body.retryAfterSec));
+    expect(meta.responseOptions).toEqual(['Approve']);
+    expect(routeMocks.updateSessionMeta).not.toHaveBeenCalled();
+    expect(routeMocks.sessionManager.resetAutoContinue).not.toHaveBeenCalled();
+    expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+
+  it('a missing source alone is automatic; origin user with no source is a human turn that resets the window (A4)', async () => {
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x' })).status).toBe(200);
+    expect(safety.autoTurns1h('s1')).toBe(1);
+    exhaust('s2');
+    const human = await postJson('/sessions/s2/messages', { prompt: 'go on', origin: 'user' });
+    expect(human.status).toBe(200);
+    expect(safety.autoTurns1h('s2')).toBe(0);
+    // origin is ignored on an automation source
+    exhaust('s3');
+    expect((await postJson('/sessions/s3/messages', { prompt: 'x', source: 'applet', appletSlug: 'a', origin: 'user' })).status).toBe(429);
+  });
+
+  it('a human steer is admitted over budget; an automatic steer is refused (A4)', async () => {
+    routeMocks.sessionManager.isBusy.mockReturnValue(true);
+    exhaust();
+    expect((await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate' })).status).toBe(429);
+    expect(routeMocks.sessionManager.sendStream).not.toHaveBeenCalled();
+    expect((await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate', origin: 'user' })).status).toBe(200);
+  });
+
+  it('continuations of a human message count as automatic turns (A4)', async () => {
+    routeMocks.handleSessionIdle.mockImplementation((id: string, ctx: unknown, rawDeps: unknown) => {
+      if (routeMocks.handleSessionIdle.mock.calls.length < 2) void (rawDeps as { runAutoContinue: (id: string, ctx: unknown) => Promise<boolean> }).runAutoContinue(id, ctx);
+    });
+    routeMocks.maybeAutoContinue.mockImplementation(async (id: string, rawDeps: unknown) => {
+      await (rawDeps as { dispatch: (id: string, text: string) => Promise<void> }).dispatch(id, 'continue');
+      return true;
+    });
+    await postJson('/sessions/s1/messages', { prompt: 'go', origin: 'user' });
+    expect(safety.autoTurns1h('s1')).toBe(0);
+    emitters[0]({ type: 'session.idle', data: {} });
+    await vi.waitFor(() => { expect(emitters).toHaveLength(2); });
+    expect(safety.autoTurns1h('s1')).toBe(1);
+  });
+
+  it('an in-process retry of a human-rooted turn is admitted as automatic and refused over budget (A4)', async () => {
+    const { dispatchMessage, DispatchHttpError } = await import('../../src/routes/session-messages.js');
+    exhaust();
+    const err = await dispatchMessage('s1', 'retry', { humanRooted: true, transientAttempt: 1 }).catch(e => e);
+    expect(err).toBeInstanceOf(DispatchHttpError);
+    expect(err).toMatchObject({ status: 429, code: 'AUTO_TURN_BUDGET' });
+    expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
+  });
+
+  it('a latched breaker refuses automatic and human turns with 503 until the user allows human turns (A5)', async () => {
+    safety.recordTurnSpend('s9', 'big', 6000);
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' })).status).toBe(503);
+    const human = await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' });
+    expect(human.status).toBe(503);
+    expect(await human.json()).toMatchObject({ code: 'COST_BREAKER' });
+    expect(meta.responseOptions).toEqual(['Approve']);
+    safety.allowHumanTurns();
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' })).status).toBe(200);
+    expect((await postJson('/sessions/s2/messages', { prompt: 'x', source: 'system' })).status).toBe(503);
+  });
+
+  it('the final breaker check after async resume refuses a send, with the code on the event (A5)', async () => {
+    routeMocks.sessionManager.isActive.mockReturnValue(false);
+    routeMocks.sessionManager.resume.mockImplementation(async () => {
+      safety.recordTurnSpend('s9', 'trip', 6000);
+      routeMocks.sessionManager.isActive.mockReturnValue(true);
+    });
+    const res = await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' });
+    expect(res.status).toBe(503);
+    expect(routeMocks.sessionManager.sendStream).not.toHaveBeenCalled();
+    expect(routeMocks.broadcastEvent).toHaveBeenCalledWith('s1', expect.objectContaining({ type: 'session.error', data: expect.objectContaining({ code: 'COST_BREAKER' }) }));
+    routeMocks.sessionManager.resume.mockImplementation(async () => {});
+    routeMocks.sessionManager.isActive.mockReturnValue(true);
+  });
+
+  it('live usage feeds the breaker once per turn id; in-flight turns finish after a trip (A5)', async () => {
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' })).status).toBe(200);
+    const usage = { type: 'assistant.usage', id: 'turn-1', data: { model: 'nope', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0 } };
+    emitters[0](usage);
+    emitters[0](usage);
+    // Unknown model and no priced models: priced at the fallback rate (500/MTOK input).
+    expect(safety.breakerState().hourCredits).toBe(500);
+    emitters[0]({ type: 'assistant.usage', id: 'turn-2', data: { inputTokens: 20_000_000 } });
+    expect(safety.breakerState().latched).toBe(true);
+    emitters[0]({ type: 'assistant.message', data: { content: 'still working' } });
+    emitters[0]({ type: 'session.idle', data: {} });
+    await vi.waitFor(() => { expect(routeMocks.handleSessionIdle).toHaveBeenCalledTimes(1); });
+    expect(routeMocks.sessionManager.cancelSession).not.toHaveBeenCalled();
+  });
+
+  it('a dispatch that reaches the SDK but reports no usage counts an estimate (A5)', async () => {
+    await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' });
+    emitters[0]({ type: 'session.idle', data: {} });
+    await vi.waitFor(() => { expect(routeMocks.handleSessionIdle).toHaveBeenCalledTimes(1); });
+    const { DEFAULT_DISPATCH_ESTIMATE } = await import('../../src/cost-breaker.js');
+    expect(safety.breakerState().hourCredits).toBe(DEFAULT_DISPATCH_ESTIMATE);
   });
 });

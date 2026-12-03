@@ -47,7 +47,7 @@ export const wakeManager = createWakeManager({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, source: 'scheduler', scheduleSlug: 'wake' }),
     });
-    if (res.status !== 409) return res.status;
+    if (res.ok) return res.status;
     const body = await res.json().catch(() => ({})) as { code?: unknown };
     return { status: res.status, ...(typeof body.code === 'string' && { code: body.code }) };
   },

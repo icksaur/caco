@@ -43,6 +43,8 @@ export interface RetryDeps {
   resume: () => Promise<void>;
   getSession: (sessionId: string) => unknown | null;
   beforeSend?: () => Promise<void>;
+  /** Admission for the resend (spec-runaway-safety): false refuses it. */
+  admit?: () => boolean;
   // Side effects we don't own but need to trigger.
   resetWatchdog: () => void;
   unsubscribe: () => void;
@@ -87,6 +89,7 @@ export async function retryWithFreshClient(deps: RetryDeps): Promise<(() => void
     const retrySession = deps.getSession(deps.sessionId);
     if (!retrySession) throw new Error('No session after retry');
 
+    if (deps.admit && !deps.admit()) return null;
     newUnsubscribe = (retrySession as Subscribable).on(deps.handleEvent);
     if (deps.beforeSend) await deps.beforeSend();
     await (retrySession as Sendable).send(deps.messageOptions);

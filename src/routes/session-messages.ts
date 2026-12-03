@@ -43,6 +43,7 @@ import { getLastAssistantMessage } from '../session-history.js';
 import { idleFeed } from '../idle-feed.js';
 import { needsTriage } from '../pager-view.js';
 import { emitTurnOutcome, emitTurnRetry } from '../turn-outcome.js';
+import { admitDispatch, finalBreakerCheck, recordUsageEvent, recordDispatchEstimate, type Admission, type DispatchKind } from '../dispatch-admission.js';
 import { setTurnRoot, clearTurnRoot, setCommsGuardConfigProvider, resolveCommsGuardConfig } from '../comms-guard.js';
 import {
   TRANSIENT_RETRY_MAX, TRANSIENT_RETRY_IDENTIFIER, TRANSIENT_RETRY_PROMPT,
@@ -195,7 +196,7 @@ function scheduleNetworkRetry(
 router.post('/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const requestId = (req.headers['x-request-id'] as string) || `srv-${Date.now().toString(36)}`;
-  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter, takeover } = req.body as {
+  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter, takeover, origin } = req.body as {
     prompt?: string;
     imageData?: string;
     appletState?: Record<string, unknown>;
@@ -211,7 +212,11 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     notAfter?: unknown;
     /** One-use take-over token from a prior SESSION_IN_USE 409 (human sends only). */
     takeover?: unknown;
+    /** 'user' from the Caco chat form and pager: with no `source`, a human turn (spec-runaway-safety). */
+    origin?: unknown;
   };
+  // Only a fresh user action counts as a human turn; a missing source alone is not proof.
+  const kind: DispatchKind = origin === 'user' && !source ? 'human' : 'auto';
   
   const clientId = req.headers['x-client-id'] as string | undefined;
   
@@ -281,6 +286,8 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
       res.status(400).json({ error: 'Cannot steer: session is not busy' });
       return;
     }
+    const steerAdmission = admitDispatch(sessionId, kind);
+    if (!steerAdmission.ok) { sendRefusal(res, steerAdmission); return; }
     updateSessionMeta(sessionId, meta => {
       if (meta.responseOptions) meta.responseOptions = undefined;
       // A steer is human activity: the wake loop's quiet window and expiry key on
@@ -356,6 +363,15 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     }
   }
   
+  // Admission (spec-runaway-safety): the last check before this route's side
+  // effects, so a refusal leaves offers, counters and applet state untouched.
+  const admission = admitDispatch(sessionId, kind);
+  if (!admission.ok) {
+    console.log(`[DISPATCH:${requestId}] Refused for session ${sessionId}: ${admission.code}`);
+    sendRefusal(res, admission);
+    return;
+  }
+
   // Store applet state if provided
   if (appletState && typeof appletState === 'object') {
     setAppletUserState(sessionId, appletState);
@@ -468,7 +484,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     await dispatchMessage(
       sessionId, 
       promptToSend, 
-      { tempFilePaths, clientId, correlationId: effectiveCorrelationId, requestId, needsObservation: !source || source === 'scheduler', ...(offerBaseline && { offerBaseline }), lineage: { depth: dispatchDepth, peerOrigin }, humanRooted: !source },
+      { tempFilePaths, clientId, correlationId: effectiveCorrelationId, requestId, needsObservation: !source || source === 'scheduler', ...(offerBaseline && { offerBaseline }), lineage: { depth: dispatchDepth, peerOrigin }, humanRooted: !source, kind, admitted: true },
       {
         onEvent: (evt) => broadcastEvent(sessionId, evt)
       }
@@ -490,6 +506,12 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     res.status(500).json({ error: `Dispatch failed: ${message}` });
   }
 });
+
+/** 429/503 for a dispatch refused by a runaway-safety limit. */
+function sendRefusal(res: Response, a: Exclude<Admission, { ok: true }>): void {
+  if (a.code === 'AUTO_TURN_BUDGET') res.setHeader('Retry-After', String(a.retryAfterSec));
+  res.status(a.status).json({ error: a.message, code: a.code, ...(a.code === 'AUTO_TURN_BUDGET' && { retryAfterSec: a.retryAfterSec }) });
+}
 
 /** 409 body for a session open in another app. Only a human send gets a take-over token. */
 function sessionInUseBody(sessionId: string, err: SessionInUseError, human: boolean): Record<string, unknown> {
@@ -552,16 +574,28 @@ function capturePriceContext(sessionId: string): {
 export async function dispatchMessage(
   sessionId: string,
   prompt: string,
-  options?: { tempFilePaths?: string[]; clientId?: string; correlationId?: string; requestId?: string; needsObservation?: boolean; offerBaseline?: { at: string | null }; displayPrompt?: string; beforeSend?: () => Promise<void>; lineage?: Partial<DispatchLineage>; humanRooted?: boolean; transientAttempt?: number },
+  options?: { tempFilePaths?: string[]; clientId?: string; correlationId?: string; requestId?: string; needsObservation?: boolean; offerBaseline?: { at: string | null }; displayPrompt?: string; beforeSend?: () => Promise<void>; lineage?: Partial<DispatchLineage>; humanRooted?: boolean; transientAttempt?: number; kind?: DispatchKind; admitted?: boolean },
   callbacks?: DispatchCallbacks
 ): Promise<void> {
   
-  const { tempFilePaths, correlationId, requestId, needsObservation, offerBaseline, displayPrompt, beforeSend, lineage, humanRooted, transientAttempt } = options || {};
+  const { tempFilePaths, correlationId, requestId, needsObservation, offerBaseline, displayPrompt, beforeSend, lineage, humanRooted, transientAttempt, admitted } = options || {};
+  // Everything but a fresh human send is automatic, including continuations and
+  // retries of a human-rooted turn (spec-runaway-safety).
+  const kind: DispatchKind = options?.kind ?? 'auto';
   const rid = requestId || `dispatch-${Date.now().toString(36)}`;
   const onEvent = callbacks?.onEvent || (() => {});
 
   if (sessionManager.isBusy(sessionId)) {
     throw new DispatchHttpError(409, 'Session is busy processing another message', 'SESSION_BUSY');
+  }
+  // In-process sends (continuations, retries, fork, skills) are admitted here,
+  // before any of this function's side effects.
+  if (!admitted) {
+    const a = admitDispatch(sessionId, kind);
+    if (!a.ok) {
+      console.log(`[DISPATCH:${rid}] Refused for session ${sessionId}: ${a.code}`);
+      throw new DispatchHttpError(a.status, a.message, a.code);
+    }
   }
   // Any other send supersedes a pending network retry for this session.
   if (!transientAttempt) cancelTransientRetry(sessionId);
@@ -596,6 +630,8 @@ export async function dispatchMessage(
   let sendStarted = false;
   let sawModelOutput = false;
   let retryScheduled = false;
+  let sawUsage = false;
+  let resendRefusal: string | undefined;
   let watchdog: ReturnType<typeof createWatchdog> | null = null;
 
   // Per-turn ledger for this request. Every `assistant.usage` appends one entry
@@ -620,6 +656,8 @@ export async function dispatchMessage(
     if (tempFilePaths) await Promise.all(tempFilePaths.map(p => unlink(p).catch(() => {})));
     // Stamp wall-clock + persist a benchmark row for requests that ran a model
     // turn (skip pre-send aborts, which have no turns). Best-effort.
+    // The breaker counts an estimate for a send that reported no usage at all.
+    if (sendStarted && !sawUsage) recordDispatchEstimate(sessionId);
     const metrics = markRequestComplete(sessionId);
     if (metrics && metrics.requestTurns > 0) {
       appendRequestMetrics(sessionId, metrics);
@@ -729,6 +767,11 @@ export async function dispatchMessage(
             resume: () => sessionManager.resume(sessionId, automationConfig()).then(() => {}),
             getSession: (id) => sessionManager.getSession(id),
             beforeSend,
+            admit: () => {
+              const a = admitDispatch(sessionId, 'auto');
+              if (!a.ok) resendRefusal = a.message;
+              return a.ok;
+            },
             resetWatchdog: () => watchdog?.reset(),
             unsubscribe,
           }).then((newUnsubscribe) => {
@@ -738,7 +781,7 @@ export async function dispatchMessage(
               // A null result means we did NOT resend. If the dispatch already
               // completed, the original finished on its own — nothing to report.
               console.error(`[DISPATCH:${rid}] Retry failed`);
-              onEvent({ type: 'session.error', data: { message: 'Session not responding after retry', restorePrompt: true } });
+              onEvent({ type: 'session.error', data: { message: resendRefusal ?? 'Session not responding after retry', restorePrompt: true } });
               void completeDispatch('retry-failed');
             }
           });
@@ -768,6 +811,10 @@ export async function dispatchMessage(
       watchdog?.notifyEvent(event.type);
       dispatchState.notifyActivity(sessionId, event.type);
       if (isModelOutputEvent(event.type)) sawModelOutput = true;
+      if (event.type === 'assistant.usage') {
+        sawUsage = true;
+        recordUsageEvent(sessionId, event, priceCtx.pricedModels);
+      }
       const attempt = (transientAttempt ?? 0) + 1;
       if (event.type === 'session.error' && !sawModelOutput && attempt <= TRANSIENT_RETRY_MAX
         && isTransientTurnError((event.data as { message?: unknown } | undefined)?.message)) {
@@ -836,6 +883,13 @@ export async function dispatchMessage(
     // Note: startDispatch is already done at the top of this function.
     broadcastGlobalEvent({ type: 'session.busy', data: { sessionId, isBusy: true } });
     
+    // Final breaker check after the async preparation above (spec-runaway-safety).
+    const final = finalBreakerCheck(sessionId, kind);
+    if (!final.ok) {
+      unsubscribe();
+      throw new DispatchHttpError(final.status, final.message, final.code);
+    }
+
     console.log(`[DISPATCH:${rid}] Sending to SDK for session ${sessionId}`);
     try {
       if (beforeSend) await beforeSend();
@@ -868,6 +922,11 @@ export async function dispatchMessage(
             resume: () => sessionManager.resume(sessionId, automationConfig()).then(() => {}),
             getSession: (id) => sessionManager.getSession(id),
             beforeSend,
+            admit: () => {
+              const a = admitDispatch(sessionId, 'auto');
+              if (!a.ok) resendRefusal = a.message;
+              return a.ok;
+            },
             resetWatchdog: () => watchdog?.reset(),
             unsubscribe,
           }).then((newUnsubscribe) => {
@@ -877,7 +936,7 @@ export async function dispatchMessage(
               // A null result means we did NOT resend. If the dispatch already
               // completed, the original finished on its own — nothing to report.
               console.error(`[DISPATCH:${rid}] Retry failed`);
-              onEvent({ type: 'session.error', data: { message: 'Session not responding after retry', restorePrompt: true } });
+              onEvent({ type: 'session.error', data: { message: resendRefusal ?? 'Session not responding after retry', restorePrompt: true } });
               void completeDispatch('retry-failed');
             }
           });
@@ -910,7 +969,11 @@ export async function dispatchMessage(
       console.error(`[DISPATCH:${rid}] Outer error:`, message);
       onEvent({
         type: 'session.error',
-        data: { message, restorePrompt: true, ...(error instanceof SessionInUseError && { code: 'SESSION_IN_USE' }) },
+        data: {
+          message, restorePrompt: true,
+          ...(error instanceof SessionInUseError && { code: 'SESSION_IN_USE' }),
+          ...(error instanceof DispatchHttpError && error.code && { code: error.code }),
+        },
       });
       await completeDispatch('outer-error');
       if (!sendStarted) throw error;

@@ -751,4 +751,11 @@ describe('sessions route harness', () => {
     expect(body.success).toBe(true);
     expect(body).not.toHaveProperty('heldElsewhere');
   });
+
+  // spec-runaway-safety A5/A6: the reconnect payload carries the notice and the breaker.
+  it('/resume carries the safety notice and the cost breaker state', async () => {
+    const body = await (await postJson(`/sessions/${knownId}/resume`, {})).json();
+    expect(body.safetyNotice).toBeNull();
+    expect(body.costBreaker).toMatchObject({ latched: false, humanAllowed: false, limits: { perHour: 5000, perDay: 30000 } });
+  });
 });

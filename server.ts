@@ -36,7 +36,7 @@ import { createSurfaceTools } from './src/surface-tools.js';
 import { createBrowserTools } from './src/browser-tools.js';
 import { createToolRevealTool } from './src/tool-reveal-tool.js';
 import type { SessionIdRef, ToolFactory } from './src/types.js';
-import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes } from './src/routes/index.js';
+import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes, costBreakerRoutes } from './src/routes/index.js';
 import { initWatchRoutes } from './src/routes/watch.js';
 import { flushAll as flushAllFileEditsCardLists } from './src/file-edits-store.js';
 import { initFileEditsRoutes, flushFileEditsCardList } from './src/routes/file-edits.js';
@@ -58,6 +58,13 @@ import { createOverviewTool } from './src/overview-tool.js';
 import { getInstanceIdentity } from './src/instance-identity.js';
 import { registerUsageSink } from './src/usage-metrics.js';
 import { appendUsageRecord } from './src/usage-store.js';
+import { initRunawaySafety, setSafetyLimitsProvider, resolveSafetyLimits, onBreakerChange } from './src/dispatch-admission.js';
+import { setSafetyNoticeDeps } from './src/safety-notice.js';
+import { STORAGE_ROOT } from './src/storage-paths.js';
+import { getSessionMeta, updateSessionMeta } from './src/storage.js';
+import { activityVersion } from './src/activity-version.js';
+import { broadcastEvent, broadcastGlobalEvent } from './src/routes/websocket.js';
+import type { SessionEvent } from './src/types.js';
 import { loadServerExtensions } from './src/extension-runtime.js';
 import { onAllIdle, setResumeWriter } from './src/restart-manager.js';
 import { deliverRestartResume, writeResumeMarker } from './src/restart-resume.js';
@@ -226,6 +233,7 @@ app.use('/api', usageRoutes);
 app.use('/api', idleRoutes);
 app.use('/api', pagerRoutes);
 app.use('/api', overviewRoutes);
+app.use('/api', costBreakerRoutes);
 
 // Server Lifecycle
 
@@ -386,6 +394,24 @@ async function start(): Promise<void> {
   // date-partitioned store (spec-usage-metrics). The record is built + emitted
   // in completeDispatch; this registers the durable sink.
   registerUsageSink({ emit: appendUsageRecord });
+
+  // Runaway safety (spec-runaway-safety): restore the automatic-turn budget and
+  // the cost breaker ledger and latch before any boot producer (restart resume,
+  // herd boot scan, wakes) can dispatch.
+  setSafetyLimitsProvider(() => resolveSafetyLimits(sessionState.preferences));
+  setSafetyNoticeDeps({
+    getMeta: id => getSessionMeta(id),
+    updateMeta: (id, mutate) => updateSessionMeta(id, mutate, { createIfMissing: false }),
+    broadcast: (id, event) => broadcastEvent(id, event as unknown as SessionEvent),
+    announce: (id, message, kind) => { idleFeed.append(id, message, kind, undefined, true); },
+    bump: () => activityVersion.bump(),
+    now: () => Date.now(),
+  });
+  onBreakerChange(state => {
+    broadcastGlobalEvent({ type: 'caco.costBreaker', data: { ...state } } as unknown as SessionEvent);
+    activityVersion.bump();
+  });
+  initRunawaySafety(join(STORAGE_ROOT, 'safety'));
   
   // Background history-rotation sweeper (no-op unless CACO_ROTATE_AUTO=1): one
   // delayed boot sweep + every 4h, rotating only cold/unviewed/observed large

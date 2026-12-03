@@ -208,6 +208,23 @@ describe('wake loop', () => {
     expect(t.post).not.toHaveBeenCalled();
   });
 
+  // spec-runaway-safety A4: a wake refused by a safety limit records skipped and advances.
+  it.each([
+    [429, 'AUTO_TURN_BUDGET', 'automatic-turn budget reached'],
+    [503, 'COST_BREAKER', 'cost breaker tripped'],
+  ])('a %s %s skips the occurrence: the slot advances, not a failure', async (status, code, reason) => {
+    t.advance(H);
+    const before = t.wake('a')!;
+    t.post.mockResolvedValueOnce({ status, code } as never);
+    await t.mgr.tick();
+    const after = t.wake('a')!;
+    expect(after).toMatchObject({ lastResult: 'skipped', lastError: reason, consecutiveFailures: 0 });
+    expect(Date.parse(after.nextWakeAt)).toBeGreaterThan(Date.parse(before.nextWakeAt));
+    t.post.mockClear();
+    await t.mgr.tick();
+    expect(t.post).not.toHaveBeenCalled();
+  });
+
   it('a 409 SESSION_IN_USE on the final occurrence expires the wake; later slots never fire', async () => {
     t.metas.get('a')!.lastUsedAt = new Date(t.now() - 8 * D).toISOString();
     t.advance(H);

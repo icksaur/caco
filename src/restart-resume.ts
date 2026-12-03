@@ -17,6 +17,7 @@ import {
 import { STORAGE_ROOT } from './storage-paths.js';
 import { getSessionMeta, updateSessionMeta } from './storage.js';
 import type { SessionMeta } from './session-meta-store.js';
+import { wouldAdmitAuto } from './dispatch-admission.js';
 
 export const RESUME_MARKER_FILE = join(STORAGE_ROOT, 'restart-resume.json');
 export const RESUME_MAX_SESSIONS = 20;
@@ -170,14 +171,20 @@ const realPost: ResumePost = async (id, prompt, signal, notAfter) => {
  * time and never throws, so boot always continues.
  */
 export async function deliverRestartResume(
-  deps: { fs?: ResumeFs; meta?: ResumeMeta; post?: ResumePost; now?: () => number; path?: string } = {},
+  deps: { fs?: ResumeFs; meta?: ResumeMeta; post?: ResumePost; now?: () => number; path?: string; admissible?: (id: string) => boolean } = {},
 ): Promise<number> {
   const now = deps.now ?? Date.now;
   const meta = deps.meta ?? realMeta;
   const post = deps.post ?? realPost;
+  const admissible = deps.admissible ?? wouldAdmitAuto;
   let delivered = 0;
+  // Refused by a runaway-safety limit before posting: kept in the marker for a
+  // later restart (spec-runaway-safety), still bounded by the marker's age.
+  const kept: ResumeEntry[] = [];
+  let keptWrittenAt = 0;
   try {
     const { writtenAtMs, entries } = takeResumeMarker({ fs: deps.fs, now, path: deps.path });
+    keptWrittenAt = writtenAtMs;
     const deadline = now() + RESUME_DELIVERY_DEADLINE_MS;
     const expiry = writtenAtMs + RESUME_MAX_AGE_MS;
     for (const e of entries) {
@@ -191,9 +198,11 @@ export async function deliverRestartResume(
       const m = meta.get(e.id);
       if (!m) { log(`Skipping ${short}: session not found`); continue; }
       if (m.folder === AUTO_ARCHIVE_FOLDER) { log(`Skipping ${short}: in auto-archive`); continue; }
+      if (!admissible(e.id)) { log(`Holding ${short}: refused by a safety limit; kept for a later restart`); kept.push(e); continue; }
       try {
         const status = await post(e.id, RESUME_PROMPT, AbortSignal.timeout(Math.max(1, until - t)), new Date(until).toISOString());
         if (status >= 200 && status < 300) { delivered++; log(`Resumed ${short}`); }
+        else if (status === 429 || status === 503) log(`Resume of ${short} dropped: refused by a safety limit (HTTP ${status})`);
         else log(`Resume of ${short} refused: HTTP ${status}`);
       } catch (err) {
         log(`Resume of ${short} failed: ${(err as Error)?.name ?? 'error'}`);
@@ -201,6 +210,14 @@ export async function deliverRestartResume(
     }
   } catch (err) {
     log(`Resume delivery error: ${(err as Error)?.name ?? 'error'}`);
+  }
+  if (kept.length > 0) {
+    try {
+      const marker: ResumeMarker = { version: 1, writtenAt: new Date(keptWrittenAt).toISOString(), fromPid: process.pid, sessions: kept };
+      (deps.fs ?? realFs).write(deps.path ?? RESUME_MARKER_FILE, JSON.stringify(marker));
+    } catch (err) {
+      log(`Could not keep held resumes: ${(err as Error)?.name ?? 'error'}`);
+    }
   }
   return delivered;
 }

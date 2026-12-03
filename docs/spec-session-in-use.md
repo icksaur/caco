@@ -19,6 +19,8 @@ sending again.
 - **Keep the user's text.** A refused prompt is never lost.
 - **Take over by sending again.** Sending again from the tab that saw the warning,
   within a short window, proceeds knowingly, as Caco does today.
+- **File VS Code sessions once.** A VS Code session Caco discovers in the root is moved
+  to a `VS Code` folder one time. If the user moves it back out, it stays out.
 
 Non-goals: syncing live streaming or history between two apps holding a session;
 detecting another app attaching later, while Caco already holds the session; moving a
@@ -152,6 +154,33 @@ over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` an
   does not erase it.
 - The pin glyph stays at the far right. The pager is unchanged.
 
+### First sighting: record the origin, file VS Code sessions once
+
+`_discoverSessions` (`src/session-manager.ts` ~938) already reads each session's
+`workspace.yaml` on every scan (startup, `refreshCache`, imports). Right after that
+read, for a session whose Caco meta has no `originClient` yet:
+
+1. If `workspace.clientName` is present and is not `sdk`, set meta `originClient` to
+   it. This is the one-time marker: once set, step 2 never runs again for the session.
+2. In the same meta write, only when `originClient` is `vscode-agent-host` and the
+   session has no folder (it is in the root), set `folder: 'VS Code'`.
+
+So:
+
+- A session already in any folder (a user folder, a pin glyph, auto-archive) is never
+  moved; it still gets `originClient`.
+- A user who moves a VS Code session back to the root keeps it there: `originClient` is
+  already set, so the scan never files it again. No empty-string folder hack is needed
+  to tell "never filed" from "moved back to root".
+- Copilot CLI sessions (`github/cli`) get the tag but are not filed. Many existing
+  sessions carry that name, and filing them all on first rollout would rearrange the
+  list.
+- The write is one `updateSessionMeta` per session, on first sighting only. A scan
+  that finds `originClient` already set does no write.
+- A session Caco created itself (`sdk`) never gets `originClient` and is never touched.
+- A session under a maintenance claim is skipped by the scan, as today, and is handled
+  on a later scan.
+
 ### Transfer
 
 Session export and import (`src/routes/sessions.ts`) copy the SDK directory. They
@@ -168,6 +197,8 @@ travels to another machine.
   view never do.
 - I5. A session Caco already holds is never refused by this check.
 - I6. A refused human prompt is never lost: restored, or appended under a newer draft.
+- I7. Caco files a session into the `VS Code` folder at most once, only from the root,
+  only on the scan that first records its `originClient`.
 
 ## Considerations
 
@@ -213,6 +244,11 @@ travels to another machine.
 - A6. Unit (session list): no age element; `VS Code` / `CLI` / raw tag from
   `originClient`; no tag for Caco sessions; origin persisted on first sighting.
 - A7. Unit (transfer): export and import omit `inuse.*`.
+- A9. Unit (discovery): a root `vscode-agent-host` session gets `originClient` and
+  folder `VS Code` on the first scan; after the user moves it to the root, later scans
+  leave it there; a foldered or pinned VS Code session gets `originClient` but keeps
+  its folder; a `github/cli` session gets `originClient` and no folder; an `sdk`
+  session is untouched; a scan with `originClient` already set writes nothing.
 - A8. Manual (two processes): with a chat open in VS Code, click it in Caco: history
   shows with the notice and Caco's lock file is gone; send: refused in chat, prompt
   restored; send again: proceeds. Restart Caco with one of its own sessions open, open
@@ -220,7 +256,8 @@ travels to another machine.
 
 ## Plan
 
-1. `SessionWorkspace.clientName`; `originClient` in meta and the list item.
+1. `SessionWorkspace.clientName`; first-sighting `originClient` and one-time
+   `VS Code` filing in `_discoverSessions`; `originClient` on the list item. A9.
 2. `_doResume` intent, `onEvent` observation, release, `SessionInUseError`,
    `heldElsewhere`; thread intents through every caller. A1, A2.
 3. Routes: `/resume` heldElsewhere; `/messages` 409, token, take-over; dispatch cold

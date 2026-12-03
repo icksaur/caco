@@ -51,14 +51,21 @@ function gatherChildren(parentId: string): HerdChild[] {
 }
 
 /** POST the `[system]` wake into an idle parent. source:'system' needs no
- *  fromSession/correlationId (the route's agent-guard does not apply). */
-async function dispatchWake(parentId: string, _readyCount: number, summary: string): Promise<void> {
+ *  fromSession/correlationId (the route's agent-guard does not apply).
+ *  @internal Exported for tests. */
+export async function dispatchWake(parentId: string, _readyCount: number, summary: string): Promise<void> {
   try {
-    await fetch(`${SERVER_URL}/api/sessions/${parentId}/messages`, {
+    const res = await fetch(`${SERVER_URL}/api/sessions/${parentId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: summary, source: 'system' }),
     });
+    if (res.status === 409) {
+      const body = await res.json().catch(() => ({})) as { code?: unknown };
+      if (body.code === 'SESSION_IN_USE') {
+        console.log(`[HERD] Dropped wake for parent ${parentId.slice(0, 8)}: open in another app`);
+      }
+    }
   } catch {
     /* best-effort; the parent-idle trigger / boot scan will retry */
   }

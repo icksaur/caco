@@ -37,6 +37,34 @@ export function setResponseOptions(options: string[]): void {
   formStateStore.set({ options });
 }
 
+/** One-use take-over tokens from a SESSION_IN_USE refusal, held by this tab only
+ *  and sent with its next human send to that session (spec-session-in-use). */
+const takeoverTokens = new Map<string, string>();
+/** In-chat notices for sessions not on screen, rendered when next shown. */
+const pendingNotices = new Map<string, string>();
+
+/** Render a notice in the chat as a `session.error` block (from an HTTP response,
+ *  not the WebSocket), or queue it until that session is shown. */
+export function showInChatNotice(sessionId: string, message: string): void {
+  pendingNotices.set(sessionId, message);
+  flushInChatNotice(sessionId);
+}
+
+/** Render a queued notice if its session is the one on screen. */
+export function flushInChatNotice(sessionId: string): void {
+  const message = pendingNotices.get(sessionId);
+  if (message === undefined || !chatRegion || sessionId !== getActiveSessionId() || isLoadingHistory()) return;
+  pendingNotices.delete(sessionId);
+  chatRegion.renderEvent({ type: 'session.error', data: { message } } as SessionEvent);
+  followLatest();
+}
+
+class SessionInUseResponse extends Error {
+  constructor(message: string, readonly takeoverToken?: string) {
+    super(message);
+  }
+}
+
 /** Dispatch a prompt via the streaming pipeline. Used by
  *  ChatFormController.handleSubmit. */
 export function dispatchPrompt(args: {
@@ -44,9 +72,11 @@ export function dispatchPrompt(args: {
   imageData: string;
   newChat: boolean;
   cwd?: string;
+  /** The input exactly as typed (untrimmed), restored on a SESSION_IN_USE refusal. */
+  rawDraft?: string;
 }): void {
   const model = getSelectedModel();
-  void streamResponse(args.message, model, args.imageData, args.newChat, args.cwd);
+  void streamResponse(args.message, model, args.imageData, args.newChat, args.cwd, args.rawDraft);
 }
 
 /** POST a steer to a busy session. Used by
@@ -107,6 +137,12 @@ function handleEvent(event: SessionEvent): void {
     const activeId = getActiveSessionId();
     if (activeId && !sessionTracker.isBusy(activeId)) {
       console.warn('[EVENT] Dropping stale session.error (session not busy):', data);
+      return;
+    }
+    // A refused attach: the send's HTTP 409 renders the notice and restores the
+    // prompt, so the broadcast copy only clears busy.
+    if (activeId && data.code === 'SESSION_IN_USE') {
+      sessionTracker.setBusy(activeId, false);
       return;
     }
   }
@@ -227,7 +263,7 @@ const SESSION_CREATE_TIMEOUT_MS = 30000;
 /**
  * Stream response via REST API + WebSocket
  */
-export async function streamResponse(prompt: string, model: string, imageData: string, newChat: boolean, cwd?: string): Promise<void> {
+export async function streamResponse(prompt: string, model: string, imageData: string, newChat: boolean, cwd?: string, rawDraft?: string): Promise<void> {
   const currentId = getActiveSessionId();
   const launchActiveId = currentId;
   let targetSessionId: string | null = currentId;
@@ -285,6 +321,8 @@ export async function streamResponse(prompt: string, model: string, imageData: s
     
     const requestId = `req-${Date.now().toString(36)}`;
     debug('SEND', `Posting message to ${sessionId} (${requestId})`);
+    const takeover = sessionId ? takeoverTokens.get(sessionId) : undefined;
+    if (sessionId) takeoverTokens.delete(sessionId);
     const res = await fetchWithTimeout(`/api/sessions/${sessionId}/messages`, {
       method: 'POST',
       headers: { 
@@ -295,12 +333,16 @@ export async function streamResponse(prompt: string, model: string, imageData: s
         prompt, 
         imageData,
         ...(appletState && { appletState }),
-        appletNavigation
+        appletNavigation,
+        ...(takeover && { takeover }),
       })
     }, SEND_TIMEOUT_MS);
     
     if (!res.ok) {
       const error = await res.json().catch(() => ({ error: 'Request failed' }));
+      if (res.status === 409 && error.code === 'SESSION_IN_USE') {
+        throw new SessionInUseResponse(error.error || 'This session is open in another app.', error.takeoverToken);
+      }
       throw new Error(error.error || `HTTP ${res.status}`);
     }
     
@@ -313,7 +355,15 @@ export async function streamResponse(prompt: string, model: string, imageData: s
     // the dispatch target (captured at send time), not whatever session is
     // active now — the user may have navigated away mid-flight.
     const failedSessionId = targetSessionId;
-    if (failedSessionId) {
+    const inUse = error instanceof SessionInUseResponse && failedSessionId ? error : null;
+    if (inUse && failedSessionId) {
+      // Open in another app (spec-session-in-use): say so in the chat, keep the
+      // raw text, and hold the token so sending again takes the session over.
+      if (inUse.takeoverToken) takeoverTokens.set(failedSessionId, inUse.takeoverToken);
+      sessionTracker.setBusy(failedSessionId, false);
+      chatView.restoreInUsePrompt(failedSessionId, rawDraft ?? prompt, prompt);
+      showInChatNotice(failedSessionId, inUse.message);
+    } else if (failedSessionId) {
       sessionTracker.setBusy(failedSessionId, false);
       chatView.restoreFailedPrompt(failedSessionId);
     } else {
@@ -329,6 +379,7 @@ export async function streamResponse(prompt: string, model: string, imageData: s
     if (stillOnTarget) {
       chatView.setFormEnabled(true);
     }
+    if (inUse) return;
     
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     showToast(errorMessage);

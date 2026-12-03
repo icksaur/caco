@@ -45,6 +45,9 @@ export interface SessionData {
   currentIntent?: string;
   contextFiles?: string[];
   folder?: string;
+  /** Foreign client that created or last held this session, from Caco meta
+   *  (spec-session-in-use). Absent for sessions Caco created. */
+  originClient?: string;
   /** When a staged session becomes archivable (epoch ms), or null when it is not
    *  staged or nothing will reap it (spec-archive-staging). Derived from the same
    *  anchor the reaper uses, so it moves when the session is used. */
@@ -55,7 +58,7 @@ export interface SessionData {
     nextWakeAt: string;
     note?: string;
     lastWakeAt?: string;
-    lastResult?: 'ok' | 'error' | 'running' | 'cancelled';
+    lastResult?: 'ok' | 'error' | 'running' | 'cancelled' | 'skipped';
     lastError?: string;
     pausedReason?: 'failures' | 'expired' | 'imported';
     /** Staged in auto-archive: suspended, resumes if moved out. */

@@ -39,6 +39,9 @@ export interface SessionWorkspace {
   updatedAt?: string;
   summary?: string;
   cwd?: string;
+  /** `client_name`: the client that created or last resumed the session
+   *  (`sdk` for Caco, `github/cli`, `vscode-agent-host`). */
+  clientName?: string;
 }
 
 export function readSessionWorkspace(sessionId: string): SessionWorkspace | null {
@@ -50,6 +53,7 @@ export function readSessionWorkspace(sessionId: string): SessionWorkspace | null
       updatedAt: typeof parsed.updated_at === 'string' ? parsed.updated_at : undefined,
       summary: typeof parsed.summary === 'string' ? parsed.summary : undefined,
       cwd: typeof parsed.cwd === 'string' ? parsed.cwd : undefined,
+      clientName: typeof parsed.client_name === 'string' && parsed.client_name ? parsed.client_name : undefined,
     };
   } catch {
     return null;

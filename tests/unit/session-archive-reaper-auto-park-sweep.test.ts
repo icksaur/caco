@@ -168,7 +168,7 @@ describe('runAutoPark — gate silences', () => {
 // ============================================================================
 
 describe('runAutoPark — summary log', () => {
-  it('parks ≥1 ⇒ emits [AUTO-PARK] with all eight skip buckets in canonical order', () => {
+  it('parks ≥1 ⇒ emits [AUTO-PARK] with all nine skip buckets in canonical order', () => {
     withThirtyFillers();
     addStaleRoot('t');
     runAutoPark(NOW, { thresholdRoot: 30, idleMs: 21 * DAY, maxPerTick: 100 });
@@ -181,7 +181,7 @@ describe('runAutoPark — summary log', () => {
     // Canonical order of the skip block.
     const skipMatch = line.match(/skipped=\{([^}]+)\}/);
     expect(skipMatch).not.toBeNull();
-    expect(skipMatch![1]).toBe('busy:0, active:0, resuming:0, herd:0, scheduled:0, maintenance:0, metadata:0, stale:0');
+    expect(skipMatch![1]).toBe('busy:0, active:0, resuming:0, herd:0, scheduled:0, foreign:0, maintenance:0, metadata:0, stale:0');
   });
 
   it('gate-passing but zero-parked still emits the line (a session skipped by a guard)', async () => {

@@ -5,7 +5,7 @@
 import { storageKey } from './base-path.js';
 import { debug } from './debug.js';
 import type { SessionsResponse, SessionData } from './types.js';
-import { formatAge, formatStatusParts, fuzzyScore } from './ui-utils.js';
+import { formatStatusParts, fuzzyScore } from './ui-utils.js';
 import { getActiveSessionId, getAvailableModels, notifySessionArchived } from './app-state.js';
 import { setAvailableModels } from './model-selector.js';
 import { showSessionPanel } from './view-controller.js';
@@ -787,11 +787,15 @@ function createSessionItem(session: SessionData, activeSessionId?: string): HTML
     row1.appendChild(wakeBadge);
   }
 
-  if (session.updatedAt) {
-    const ageSpan = document.createElement('span');
-    ageSpan.className = 'session-age';
-    ageSpan.textContent = formatAge(session.updatedAt);
-    row1.appendChild(ageSpan);
+  // Origin tag (spec-session-in-use): where the age used to be. From Caco meta
+  // only, so it cannot appear and vanish as a resume rewrites the workspace.
+  const clientTag = clientTagLabel(session.originClient);
+  if (clientTag) {
+    const tag = document.createElement('span');
+    tag.className = 'session-client-tag';
+    tag.textContent = clientTag;
+    tag.title = `Seen in ${clientTag}. Caco will not attach while that app has it open.`;
+    row1.appendChild(tag);
   }
 
   if (isGlyphFolder(session.folder)) {
@@ -818,6 +822,15 @@ function createSessionItem(session: SessionData, activeSessionId?: string): HTML
   }
   
   return item;
+}
+
+/** List tag for a session's origin client: `VS Code`, `CLI`, else the raw name
+ *  trimmed to 16 characters. Empty for Caco's own client or none. */
+export function clientTagLabel(clientName: string | undefined): string {
+  if (!clientName || clientName === 'sdk') return '';
+  if (clientName === 'vscode-agent-host') return 'VS Code';
+  if (clientName === 'github/cli') return 'CLI';
+  return clientName.slice(0, 16);
 }
 
 /**

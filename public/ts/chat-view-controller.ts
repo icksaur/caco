@@ -21,7 +21,7 @@ import { setSessionLoading, updateMenuIndicators } from './session-panel.js';
 import { notifySessionChange } from './applet-runtime.js';
 import { loadApplet } from './applet-loader.js';
 import { showToast } from './toast.js';
-import { setResponseOptions } from './message-streaming.js';
+import { setResponseOptions, showInChatNotice, flushInChatNotice } from './message-streaming.js';
 import { adHocBar } from './adhoc-bar.js';
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { regions } from './dom-regions.js';
@@ -197,6 +197,9 @@ class ChatViewController {
       setActiveReasoningEffort(data.reasoningEffort ?? null);
       this.showChat(sessionId, data.cwd || getCurrentCwd(), data.model, data.hasGit, data.name, data.kind, data.currentIntent, data.gitBranch, data.throughput);
       setResponseOptions(data.responseOptions?.length ? data.responseOptions : []);
+      // Open in another app: viewable from disk, not attached (spec-session-in-use).
+      if (data.heldElsewhere?.message) showInChatNotice(sessionId, data.heldElsewhere.message);
+      flushInChatNotice(sessionId);
       flight.end('showChat');
 
       flight.span('restoreApplet');
@@ -235,6 +238,7 @@ class ChatViewController {
     activeApplet?: string | null; appletParams?: Record<string, string> | null;
     appletPanelVisible?: boolean; contextBudgetTokens?: number | null; reasoningEffort?: string | null;
     throughput?: ThroughputData; eventVersion?: EventVersion | null;
+    heldElsewhere?: { client?: string; message?: string };
   }> {
     flight?.span('wsConnect');
     reconnectIfNeeded();
@@ -269,6 +273,7 @@ class ChatViewController {
       contextBudgetTokens?: number | null;
       throughput?: ThroughputData;
       eventVersion?: EventVersion | null;
+      heldElsewhere?: { client?: string; message?: string };
     };
 
     // repairMessage is intentionally not toasted: auto-repair is opportunistic
@@ -520,6 +525,26 @@ class ChatViewController {
     } else {
       this.sessionDrafts.set(sessionId, prompt);
     }
+  }
+
+  /**
+   * Restore a prompt refused because the session is open in another app
+   * (spec-session-in-use). `raw` is the input as typed. An empty input, or one
+   * still holding the sent text, gets `raw` back; a newer draft is kept and the
+   * original appended below it after a blank line.
+   */
+  restoreInUsePrompt(sessionId: string, raw: string, sent: string): void {
+    const merge = (current: string): string =>
+      !current.trim() || current.trim() === sent.trim() ? raw : `${current}\n\n${raw}`;
+    if (sessionId === getActiveSessionId()) {
+      const ta = this.getActiveForm()?.textarea;
+      if (ta) {
+        ta.value = merge(ta.value);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+    }
+    this.sessionDrafts.set(sessionId, merge(this.sessionDrafts.get(sessionId) ?? ''));
   }
 
   restoreNewChatPrompt(prompt: string): void {

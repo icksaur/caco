@@ -67,7 +67,8 @@ Returns:
       "isUnobserved": true,
       "currentIntent": "Reading file...",
       "wake": { "everyHours": 4, "nextWakeAt": "2026-11-09T20:00:00.000Z", "pausedReason": "expired" },
-      "folder": "work"
+      "folder": "work",
+      "originClient": "vscode-agent-host"
     }
   ],
   "models": [{ "id": "model-id", "name": "Model Name", "cost": 1 }]
@@ -77,6 +78,10 @@ Returns:
 Session display: Use `name || summary` - custom name takes precedence over SDK summary.
 `wake` is the session's self-wake summary (same fields as `GET /api/wakes`
 entries, without `sessionId`/`sessionName`), or null when it has none.
+`originClient` is present only for a session created or held by another app
+(the first non-Caco `client_name` Caco saw in its `workspace.yaml`, for example
+`vscode-agent-host` or `github/cli`). It comes from Caco metadata and never
+changes once recorded (docs/spec-session-in-use.md).
 
 **POST /api/sessions** - Create new session
 ```json
@@ -91,6 +96,12 @@ Returns: `{ sessionId: "uuid", cwd: "string", model: "string" }`
 **POST /api/sessions/:id/resume** - Resume session
 
 Returns: `{ success: true, sessionId: "uuid", cwd: "string", isBusy: false }`
+
+If another app (VS Code, the Copilot CLI) has the session open, Caco does not
+attach it. The session still becomes this tab's selection and its history
+loads from disk as usual; the payload adds
+`heldElsewhere: { client?: "vscode-agent-host", message: "string" }`, and the
+client shows `message` in the chat after the history.
 
 **POST /api/sessions/:id/rotate** - Rotate (front-truncate) session history
 
@@ -310,10 +321,34 @@ Returns: `{ "ok": true, "sessionId": "uuid" }`
   "fromPeer": "{ instanceId, instanceName, sessionId } (required for source 'peer')",
   "scheduleSlug": "string (optional, for scheduler-originated messages)",
   "notAfter": "ISO time (optional, scheduler messages only; 410 EXPIRED if not admitted by then)",
-  "correlationId": "string (required for agent calls)"
+  "correlationId": "string (required for agent calls)",
+  "takeover": "string (optional, human sends only: the takeoverToken from a SESSION_IN_USE 409)"
 }
 ```
 Returns: `{ ok: true, sessionId: "uuid", correlationId: "turn id" }`
+
+**409 `SESSION_IN_USE`.** When the session is not loaded in Caco and another
+app has it open, Caco does not attach it and sends nothing:
+
+```json
+{
+  "error": "This session is open in another app (VS Code). Caco did not send your message. Close it there, or send again to take it over in Caco.",
+  "code": "SESSION_IN_USE",
+  "client": "vscode-agent-host",
+  "takeoverToken": "uuid"
+}
+```
+
+`client` is omitted when unknown ("another app"). Only a human send (no
+`source`) gets a `takeoverToken`: one use, bound to that session, valid for two
+minutes, kept in server memory. Sending again with `takeover: <token>` attaches
+the session despite the other app. A missing, expired, reused or other-session
+token is ignored and the send is checked as usual. Automation (`source` set:
+scheduler, system, agent, applet, peer) gets the 409 with no token and can
+never take over. A wake that hits it skips that occurrence and advances to its
+next slot with `lastResult: "skipped"`; a herd wake is dropped with a log line;
+`caco_session_delegate` returns the body to the caller. A session Caco already
+has loaded is never checked (docs/spec-session-in-use.md).
 
 `source: 'peer'` is a message from a session on another Caco instance, sent by
 `caco_session_delegate`. It needs the `X-Caco-Peer-Hop: 1` header and a valid

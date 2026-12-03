@@ -243,6 +243,25 @@ afterEach(() => {
 });
 
 describe('session-panel rendering', () => {
+  // spec-session-in-use A6: the origin tag replaces the age.
+  it('shows a client tag from originClient instead of the age, and none for Caco sessions', async () => {
+    const sessions = cannedSessions();
+    sessions[0].originClient = 'vscode-agent-host';
+    sessions[2].originClient = 'github/cli';
+    sessions[3].originClient = 'a-very-long-custom-client';
+    const panel = await loadRenderedPanel(sessions);
+
+    const tag = (id: string) => document.querySelector<HTMLElement>(`.session-item[data-session-id="${id}"] .session-client-tag`);
+    expect(tag('root-new')?.textContent).toBe('VS Code');
+    expect(tag('root-new')?.title).toBe('Seen in VS Code. Caco will not attach while that app has it open.');
+    expect(tag('work-busy')?.textContent).toBe('CLI');
+    expect(tag('alpha-child')?.textContent).toBe('a-very-long-cust');
+    expect(tag('active-root')).toBeNull();
+    expect(document.querySelector('.session-age')).toBeNull();
+    expect(panel.clientTagLabel('sdk')).toBe('');
+    expect(panel.clientTagLabel(undefined)).toBe('');
+  });
+
   it('renders filtered sessions with folder headers, active state, labels, and metadata', async () => {
     const panel = await importPanel();
     trackerState.set('alpha-child', { intent: 'tracked child intent' });
@@ -271,7 +290,7 @@ describe('session-panel rendering', () => {
     expect(rootNew?.querySelector('.session-title')?.getAttribute('title')).toBe('Root session');
     expect(rootNew?.querySelector('.session-intent')?.textContent).toBe('editing tests');
     expect(rootNew?.querySelector('.session-herd-badge')?.textContent).toBe('herd');
-    expect(rootNew?.querySelector('.session-age')?.textContent).toMatch(/ago|now|m|h|d|w|mo|y/);
+    expect(rootNew?.querySelector('.session-age')).toBeNull();
 
     const child = document.querySelector<HTMLElement>('.session-item[data-session-id="alpha-child"]');
     expect(child?.querySelector('.session-intent')?.textContent).toBe('tracked child intent');

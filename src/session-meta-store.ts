@@ -65,6 +65,10 @@ export interface SessionMeta {
   envHint?: string;
   context?: Record<string, string[]>;
   model?: string;
+  /** Write-once: the first non-Caco `client_name` seen in workspace.yaml
+   *  (spec-session-in-use). Its presence marks a foreign session: it drives the
+   *  list tag, the one-time `VS Code` filing, and exclusion from auto-archive. */
+  originClient?: string;
   folder?: string;
   /** Epoch ms when this session was parked into the `auto-archive` folder
    *  (spec-soft-archive-folder). The schedule anchor: the reaper's idle clock is
@@ -140,8 +144,9 @@ export interface WakeState {
   nextWakeAt: string;
   /** ISO, when the wake prompt was handed to the session. */
   lastWakeAt?: string;
-  lastResult?: 'ok' | 'error' | 'running' | 'cancelled';
-  /** A fixed reason string only, never exception or prompt text. */
+  lastResult?: 'ok' | 'error' | 'running' | 'cancelled' | 'skipped';
+  /** A fixed reason string only, never exception or prompt text. Also the skip
+   *  reason when `lastResult` is `skipped`. */
   lastError?: string;
   consecutiveFailures: number;
   /** ISO, set when the expiry wake fired; the wake pauses when that turn ends. */

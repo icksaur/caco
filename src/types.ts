@@ -2,6 +2,8 @@
  * Shared types for Caco
  */
 
+import type { AttachIntent } from './session-in-use.js';
+
 export interface ModelInfo {
   id: string;
   name: string;
@@ -111,6 +113,12 @@ export interface ResumeConfig {
    *  `loadMcpServers()` (default; every non-reload caller). A concrete map ⇒ use it.
    *  `null` ⇒ validated "no servers" (distinct from absent). Closes the reload TOCTOU. */
   mcpServersOverride?: Record<string, unknown> | null;
+  /** Who asked for a cold attach (spec-session-in-use). Absent = `automation`, which
+   *  never takes over a session another app holds. */
+  intent?: AttachIntent;
+  /** Human send only: consumes the request's take-over token. Called only when the
+   *  attach would otherwise be refused; true admits it. */
+  takeover?: () => boolean;
 }
 
 export interface ResumeResult {
@@ -119,6 +127,9 @@ export interface ResumeResult {
   usedFallbackCwd?: string;
   /** If set, session was auto-repaired before resuming */
   repairMessage?: string;
+  /** Set by switchSession when the session is open in another app: it is selected
+   *  for viewing but not attached (spec-session-in-use). */
+  heldElsewhere?: { client?: string };
 }
 
 export interface SessionIdRef {

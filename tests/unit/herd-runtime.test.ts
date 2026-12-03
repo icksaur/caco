@@ -47,3 +47,19 @@ describe('onSessionIdle guard (spec-idle-authority)', () => {
     expect(storage.markSessionIdle).toHaveBeenCalledWith('sess-1');
   });
 });
+
+// spec-session-in-use A5: a herd wake to a parent open in another app is dropped.
+describe('dispatchWake to a session open in another app', () => {
+  it('drops the wake with a log line', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'open', code: 'SESSION_IN_USE' }), { status: 409 }),
+    );
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { dispatchWake } = await import('../../src/herd-runtime.js');
+
+    await dispatchWake('parent-12345678', 1, 'summary');
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Dropped wake for parent parent-1: open in another app'));
+  });
+});

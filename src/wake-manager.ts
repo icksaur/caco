@@ -42,8 +42,9 @@ export interface WakeManagerDeps {
   /** Read-modify-write that never creates a missing meta. False = not written. */
   updateMeta(id: string, mutate: (m: SessionMeta) => void): boolean;
   isBusy(id: string): boolean;
-  /** POST the wake prompt as `source:'scheduler'`; resolves the HTTP status. */
-  post(id: string, prompt: string): Promise<number>;
+  /** POST the wake prompt as `source:'scheduler'`; resolves the HTTP status, or the
+   *  status plus the error `code` from the body. */
+  post(id: string, prompt: string): Promise<number | { status: number; code?: string }>;
   markUnobserved(id: string): void;
   toolDisabled(): boolean;
   log?(msg: string): void;
@@ -270,14 +271,34 @@ export function createWakeManager(deps: WakeManagerDeps) {
     });
     deferBuf.delete(id);
     let status = 0;
+    let code: string | undefined;
     inFlight.set(id, null);
-    try { status = await deps.post(id, prompt); } catch { status = 0; }
+    try {
+      const r = await deps.post(id, prompt);
+      if (typeof r === 'number') status = r; else ({ status, code } = r);
+    } catch { status = 0; }
     const held = inFlight.get(id);
     inFlight.delete(id);
     if (status >= 200 && status < 300) {
       log(`fired ${id.slice(0, 8)}${final ? ' (final)' : ''}`);
       if (held) finish(id, held.outcome, held.reason);
       return true;
+    }
+    if (status === 409 && code === 'SESSION_IN_USE') {
+      // Open in another app (spec-session-in-use): skip this occurrence. The
+      // slot advances (unlike a busy defer) and nothing counts as a failure.
+      write(id, cur => {
+        if (!cur || cur.lastResult !== 'running') return cur;
+        const advanced = cur.nextWakeAt;
+        const next = undoStart(cur, slot, prev);
+        restoreScheduling(next, prev);
+        next.nextWakeAt = advanced;
+        next.lastResult = 'skipped';
+        next.lastError = 'open in another app';
+        return next;
+      });
+      log(`skipped ${id.slice(0, 8)}: open in another app`);
+      return false;
     }
     if (status === 409) {
       // Lost a race with a human send: the same as a busy defer. Restore the

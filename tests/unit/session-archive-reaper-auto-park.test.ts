@@ -11,6 +11,8 @@ import {
   rootAnchorMs,
   pickAutoParkCandidates,
   parkForAutoPark,
+  isAutoArchiveEligible,
+  overdueReason,
   AUTO_PARK_SKIP_ORDER,
   type AutoParkEntry,
   type ReaperFacts,
@@ -315,9 +317,9 @@ describe('pickAutoParkCandidates — gates', () => {
 // ============================================================================
 
 describe('AUTO_PARK_SKIP_ORDER — canonical skip-bucket sequence', () => {
-  it('is exactly the eight reasons in the documented order', () => {
+  it('is exactly the nine reasons in the documented order', () => {
     expect(AUTO_PARK_SKIP_ORDER).toEqual([
-      'busy', 'active', 'resuming', 'herd', 'scheduled', 'maintenance', 'metadata', 'stale',
+      'busy', 'active', 'resuming', 'herd', 'scheduled', 'foreign', 'maintenance', 'metadata', 'stale',
     ]);
   });
 });
@@ -431,5 +433,43 @@ describe('parkForAutoPark — write-time durable rechecks (Acceptance 9)', () =>
     });
     expect(parkForAutoPark('sess-1', NOW)).toBe('stale');
     expect(capturedMeta).toEqual({ name: 'x', kind: 'scheduled' }); // untouched
+  });
+});
+
+// ============================================================================
+// spec-session-in-use A11: a session with originClient is never parked or reaped
+// ============================================================================
+
+describe('foreign sessions are never auto-archived (A11)', () => {
+  const foreign = { originClient: 'vscode-agent-host' } as Partial<SessionMeta>;
+
+  it('auto-park skips a stale root foreign session, including one moved back to the root', () => {
+    const entries = [
+      staleRoot('vs', foreign),
+      staleRoot('moved-back', { ...foreign, movedToRootAt: NOW - 30 * DAY }),
+      staleRoot('own'),
+    ];
+    const { candidates, stats } = pickAutoParkCandidates(entries, 1, IDLE, NOW);
+    expect(candidates).toEqual(['own']);
+    expect(stats.skipped.foreign).toBe(2);
+  });
+
+  it("the park helper's write-time recheck refuses a foreign session", () => {
+    let captured: SessionMeta | null = null;
+    mockedUpdateSessionMeta.mockImplementation((_id: string, cb: (m: SessionMeta) => void) => {
+      const m: SessionMeta = { name: 'x', originClient: 'github/cli' };
+      cb(m);
+      captured = m;
+      return true;
+    });
+    expect(parkForAutoPark('sess-1', NOW)).toBe('stale');
+    expect(captured).toEqual({ name: 'x', originClient: 'github/cli' });
+  });
+
+  it('a staged foreign session is never eligible, so the staged recheck under the claim refuses it', () => {
+    const meta = { name: 'x', folder: AUTO_ARCHIVE_FOLDER, autoArchiveTaggedAt: NOW - 60 * DAY, ...foreign } as SessionMeta;
+    expect(isAutoArchiveEligible(meta, liveNothing, NOW, null)).toBe(false);
+    expect(isAutoArchiveEligible({ ...meta, originClient: undefined }, liveNothing, NOW, null)).toBe(true);
+    expect(overdueReason(meta, liveNothing, NOW)).toMatch(/another app/);
   });
 });

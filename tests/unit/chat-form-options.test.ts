@@ -233,3 +233,14 @@ describe('offer todos in the chat form (spec-offer-todos A4)', () => {
     expect(buttons(optionsEl).map(b => b.dataset.prompt)).toEqual(OPTIONS);
   });
 });
+
+// spec-session-in-use A4: the raw draft is captured before trimming.
+describe('submit hands the raw draft to dispatch', () => {
+  it('sends the trimmed message and the untrimmed draft', () => {
+    const { form, textarea } = mount();
+    textarea.value = '  hello there \n\n';
+    form.requestSubmit();
+    expect(seams.dispatchPrompt).toHaveBeenCalledWith(expect.objectContaining({ message: 'hello there', rawDraft: '  hello there \n\n' }));
+    expect(textarea.value).toBe('');
+  });
+});

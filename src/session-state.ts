@@ -3,6 +3,7 @@ import { loadPreferences, savePreferences, DEFAULT_MODEL, resolveModelAlias } fr
 import { buildSystemMessage, resolveSystemMessage } from './prompts.js';
 import type { UserPreferences, SessionStateConfig, ResumeResult } from './types.js';
 import { COMMS_GUARD_MODES } from './comms-guard.js';
+import { SessionInUseError } from './session-in-use.js';
 
 /** @internal Exported only as a unit-test seam; routes use the `sessionState`
  *  singleton below. */
@@ -137,7 +138,7 @@ export class SessionState {
     const pendingId = this.getPendingResumeId(clientId);
     if (pendingId) {
       try {
-        const result = await sessionManager.resume(pendingId, sessionConfig);
+        const result = await sessionManager.resume(pendingId, { ...sessionConfig, intent: 'view' });
         this.setActiveSessionId(result.sessionId, clientId);
         this._preferences.lastSessionId = result.sessionId;
         await savePreferences(this._preferences);
@@ -190,10 +191,19 @@ export class SessionState {
     
     // Resume new session (loads SDK client if needed, doesn't stop others)
     const tResume0 = performance.now();
-    const result = await sessionManager.resume(sessionId, {
-      toolFactory: this._config.toolFactory,
-      excludedTools: this._config.excludedTools
-    });
+    let result: ResumeResult;
+    try {
+      result = await sessionManager.resume(sessionId, {
+        toolFactory: this._config.toolFactory,
+        excludedTools: this._config.excludedTools,
+        intent: 'view',
+      });
+    } catch (e) {
+      // Open in another app (spec-session-in-use): the tab still selects the
+      // session and views its history from disk; it is just not attached.
+      if (!(e instanceof SessionInUseError)) throw e;
+      result = { sessionId, heldElsewhere: { ...(e.client && { client: e.client }) } };
+    }
     const tResume = performance.now() - tResume0;
     
     this.setActiveSessionId(result.sessionId, clientId);

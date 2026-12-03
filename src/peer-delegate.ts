@@ -30,7 +30,7 @@ export async function peerPreflight(peer: PeerRef, sessionId: string): Promise<s
 }
 
 /** Send the message as a peer message; returns the peer's turn id (the token). */
-export async function peerSend(peer: PeerRef, sessionId: string, message: string, callerSessionId: string): Promise<{ token: string } | { error: string }> {
+export async function peerSend(peer: PeerRef, sessionId: string, message: string, callerSessionId: string): Promise<{ token: string } | { error: string; code?: string; client?: string }> {
   const self = getInstanceIdentity();
   let r: { status: number; json: unknown };
   try {
@@ -43,6 +43,14 @@ export async function peerSend(peer: PeerRef, sessionId: string, message: string
   }
   if (r.status !== 200) {
     const detail = isObj(r.json) && typeof r.json.error === 'string' ? ` - ${r.json.error}` : '';
+    // Open in another app on the peer (spec-session-in-use): pass the body through.
+    if (r.status === 409 && isObj(r.json) && r.json.code === 'SESSION_IN_USE') {
+      return {
+        error: `(send failed: HTTP 409 SESSION_IN_USE${detail})`,
+        code: 'SESSION_IN_USE',
+        ...(typeof r.json.client === 'string' && { client: r.json.client }),
+      };
+    }
     return { error: `(send failed: HTTP ${r.status}${detail})` };
   }
   const token = isObj(r.json) ? r.json.correlationId : undefined;

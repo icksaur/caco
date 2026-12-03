@@ -54,6 +54,16 @@ describe('peerSend', () => {
     peerFetch.mockRejectedValueOnce(new Error('down'));
     expect(await peerSend(devbox, 's1', 'x', 'c')).toEqual({ error: '(send failed: could not reach devbox)' });
   });
+
+  // spec-session-in-use A5: the peer's 409 body is passed through.
+  it('passes a SESSION_IN_USE refusal through with its code and client', async () => {
+    peerFetch.mockResolvedValueOnce({ status: 409, json: { error: 'This session is open in another app (VS Code).', code: 'SESSION_IN_USE', client: 'vscode-agent-host' } });
+    expect(await peerSend(devbox, 's1', 'x', 'c')).toEqual({
+      error: '(send failed: HTTP 409 SESSION_IN_USE - This session is open in another app (VS Code).)',
+      code: 'SESSION_IN_USE',
+      client: 'vscode-agent-host',
+    });
+  });
 });
 
 describe('peerWaitReply', () => {

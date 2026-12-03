@@ -154,6 +154,17 @@ Open `/portal.html` to aggregate multiple Caco instances in a single view. Each 
 - **One port for everything.** The portal loads every instance through this Caco at `/peer/<key>/`, so the whole portal (all instances, the merged pager, session transfer) works through a single tunnel to this machine, for example from a phone. Instances must be reachable from this machine (loopback port forwards, or origins listed in `CACO_PEERS_ALLOW_REMOTE`). Signing in to an MCP server inside a proxied instance is not supported; do that on the instance itself. See [docs/spec-portal-single-port.md](docs/spec-portal-single-port.md).
 - **Remote instances and the merged pager.** Each remote instance only answers a portal on an origin it trusts, because the board can send prompts. By default that is `http://localhost:53000` (and `http://127.0.0.1:53000`), so no setup is needed when you open the portal there. If your portal is at a different address, set `CACO_PORTAL_ORIGINS` on each remote instance to that origin and restart it (comma-separate several; the list replaces the default). Set `CACO_PORTAL_ORIGINS=none` to turn the bridge off for other origins. When an instance refuses, the board lists it as not connected and shows the value to use. See [docs/spec-portal-pager.md](docs/spec-portal-pager.md).
 
+### Sessions from other apps
+
+Caco lists Copilot sessions created by other apps (VS Code, the Copilot CLI) next to its own. Such a session shows a small tag where the age used to be: `VS Code`, `CLI`, or the app's own name. Caco records the app the first time it sees the session and keeps it.
+
+- **VS Code folder.** A VS Code session Caco finds in the root is moved into a `VS Code` folder once. If you move it back to the root, it stays there. A session already in a folder (or pinned) is never moved, and CLI sessions are tagged but not filed.
+- **Caco will not attach a session another app has open.** Opening it shows its history from disk with a note in the chat. Sending to it is refused in the chat ("This session is open in another app ..."), and your text is put back in the input; if you typed something newer meanwhile, the original is added below it.
+- **Take over by sending again.** Close the session in the other app, or send again from the same tab within two minutes to take it over in Caco on purpose. Only that tab can take over; wakes, herd notifications and other automation never do (a wake skips that occurrence).
+- **Never auto-archived.** Sessions from other apps are never auto-parked or auto-archived. You can still archive one by hand.
+
+A session Caco already has open stays usable even if another app opens it afterwards. See [docs/spec-session-in-use.md](docs/spec-session-in-use.md).
+
 ### Session overview and morning triage
 
 `caco_sessions_overview` is a read-only tool that lists every session on every instance in the portal (auto-archived ones are only counted) with the facts a model needs to triage them: why each one may move again (an offer to you, an armed wake, a pending retry, busy children, a schedule, or nothing at all), offer age and pager state, busy time, wake cadence, failures and recent runs, herd links, copies on other machines, and short labeled excerpts of the last user and assistant messages. It makes no judgments; the model reading it decides what is stuck or needs you. It is deferred by default; ask for it or enable it with `caco_enable_tools`. The same data is at `GET /api/overview` (see [API.md](API.md#session-overview)).

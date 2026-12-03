@@ -17,6 +17,7 @@ export type ApiErrorCode =
   | 'FORBIDDEN'
   | 'CONFLICT'
   | 'SESSION_BUSY'
+  | 'SESSION_IN_USE'
   | 'SESSION_EXPIRED'
   | 'VALIDATION_ERROR'
   | 'TIMEOUT'

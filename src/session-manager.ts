@@ -1,6 +1,6 @@
 import { CopilotClient, approveAll } from '@github/copilot-sdk';
 import type { ProviderConfig, ContextTier } from '@github/copilot-sdk';
-import { existsSync, mkdirSync, cpSync, rmSync, mkdtempSync, createWriteStream } from 'fs';
+import { existsSync, mkdirSync, cpSync, rmSync, mkdtempSync, createWriteStream, readdirSync } from 'fs';
 import { join } from 'path';
 import { homedir, tmpdir } from 'os';
 import type { CreateConfig, ResumeConfig, ResumeResult, SdkSystemMessage, SessionEvent, ToolFactory } from './types.js';
@@ -8,7 +8,8 @@ import { ensureSessionMeta, getSessionMeta, updateSessionMeta, readSessionMeta, 
 import { getCurrentIntent, forgetIntent } from './intent-runtime.js';
 import { getSessionDir } from './storage-paths.js';
 import { cancelCardPersist } from './file-edits-store.js';
-import { readSessionWorkspace, readSessionEvents, readSessionHeadResult, parseSessionModel, listSessionIds, STATE_DIR } from './sdk-session-store.js';
+import { readSessionWorkspace, readSessionEvents, readSessionHeadResult, parseSessionModel, listSessionIds, STATE_DIR, type SessionWorkspace } from './sdk-session-store.js';
+import { SessionInUseError, CACO_CLIENT_NAME, VSCODE_CLIENT_NAME, VSCODE_FOLDER } from './session-in-use.js';
 import { unobservedTracker } from './unobserved-tracker.js';
 import { CorrelationMetrics, DEFAULT_RULES, type CorrelationRules } from './correlation-metrics.js';
 import { dispatchState, type DispatchLineage } from './dispatch-state.js';
@@ -107,6 +108,7 @@ interface CopilotClientInstance {
     };
     sessions: {
       fork(params: { sessionId: string; toEventId?: string }): Promise<{ sessionId: string }>;
+      releaseLock(params: { sessionId: string }): Promise<unknown>;
     };
     // CLIENT-level MCP rpc (distinct from the per-session mcp rpc): `discover` is the
     // authoritative configured inventory across user/workspace/plugin sources;
@@ -268,6 +270,7 @@ interface CopilotSessionInstance {
     // 0 = runtime default. Returns null contextInfo until the session is initialized.
     metadata: {
       contextInfo(params: MetadataContextInfoParams): Promise<{ contextInfo?: SessionContextInfo | null }>;
+      snapshot?(): Promise<{ alreadyInUse?: boolean }>;
     };
   };
 }
@@ -362,6 +365,8 @@ interface SessionListItem {
   /** Self-wake summary, or null without one (spec-session-wake). Filled by the list route. */
   wake?: WakeSummary | null;
   folder?: string;
+  /** Foreign origin client from Caco meta (spec-session-in-use); absent for Caco sessions. */
+  originClient?: string;
   /** Herd bond: this session's parent id, or null if not a herd child. */
   orchestratedBy: string | null;
   /** Whether this session is a herd parent (≥1 child claims it — derived). */
@@ -504,6 +509,12 @@ export class SessionManager {
   
   // sessionId → Promise (serializes concurrent resume attempts)
   private resumeInProgress = new Map<string, Promise<ResumeResult>>();
+
+  // sessionId → origin client: a refused attach whose release failed. Not
+  // re-attached until a human take-over (spec-session-in-use).
+  private heldElsewhere = new Map<string, string | undefined>();
+  // Sessions whose snapshot lacked `alreadyInUse` (older runtime), logged once.
+  private inUseUnsupportedLogged = new Set<string>();
   
   // sessionId → Promise (history rotation in progress; resume waits on it)
   private rotatingSessions = new Map<string, Promise<unknown>>();
@@ -1004,8 +1015,32 @@ export class SessionManager {
       if (workspace) {
         record.summary = workspace.summary ?? null;
       }
+      this.recordOriginClient(sessionId, workspace, true);
 
       this.sessionCache.set(sessionId, record);
+    }
+  }
+
+  /**
+   * First sighting of a foreign session (spec-session-in-use): record the first
+   * non-Caco `client_name` as `originClient`, write-once. With `fileVsCode`, a VS
+   * Code session in the root is filed into the `VS Code` folder in the same write,
+   * so it happens at most once and a user who moves it back keeps it there. A
+   * failed write is logged and retried on the next scan; it never throws.
+   */
+  private recordOriginClient(sessionId: string, workspace: SessionWorkspace | null, fileVsCode: boolean): void {
+    const client = workspace?.clientName;
+    if (!client || client === CACO_CLIENT_NAME) return;
+    try {
+      if (getSessionMeta(sessionId)?.originClient) return;
+      const ok = updateSessionMeta(sessionId, meta => {
+        if (meta.originClient) return;
+        meta.originClient = client;
+        if (fileVsCode && client === VSCODE_CLIENT_NAME && !meta.folder) meta.folder = VSCODE_FOLDER;
+      });
+      if (!ok) console.warn(`[DISCOVER] Could not record origin client for ${sessionId}; will retry`);
+    } catch (e) {
+      console.error(`[DISCOVER] Origin client write failed for ${sessionId}; will retry:`, e instanceof Error ? e.name : typeof e);
     }
   }
 
@@ -1143,11 +1178,18 @@ export class SessionManager {
       await rotation;
     }
 
-    // If a resume is already in progress for this session, wait for it
-    const existing = this.resumeInProgress.get(sessionId);
-    if (existing) {
+    // Admission is per request (spec-session-in-use): a caller queued behind an
+    // in-flight attach reuses its outcome, except a human send with a take-over
+    // token, which runs its own attach after a refusal.
+    for (;;) {
+      const existing = this.resumeInProgress.get(sessionId);
+      if (!existing) break;
       console.log(`[RESUME] Waiting for in-progress resume of ${sessionId}`);
-      return existing;
+      try {
+        return await existing;
+      } catch (e) {
+        if (!(e instanceof SessionInUseError) || !this.mayTakeOver(config)) throw e;
+      }
     }
 
     const promise = this._doResume(sessionId, config);
@@ -1216,6 +1258,80 @@ export class SessionManager {
     if (!shouldAutoRepairSessionError(errorMessage)) return null;
     return repairSessionEvents(sessionId, errorMessage);
   }
+
+  /** Only a human send carrying a take-over token may take over (spec-session-in-use). */
+  private mayTakeOver(config: ResumeConfig): boolean {
+    return config.intent === 'send' && typeof config.takeover === 'function';
+  }
+
+  /** Positively Caco-owned: Caco meta exists, no foreign origin, and the
+   *  workspace names Caco's client or none. */
+  private isCacoOwned(sessionId: string, workspace: SessionWorkspace | null): boolean {
+    const meta = getSessionMeta(sessionId);
+    if (!meta || meta.originClient) return false;
+    return !workspace?.clientName || workspace.clientName === CACO_CLIENT_NAME;
+  }
+
+  /** A failed resume has no verdict, so journal repair needs a Caco-owned session
+   *  that no other process holds a runtime lock on. */
+  private mayRepairJournal(sessionId: string, workspace: SessionWorkspace | null): boolean {
+    if (!this.isCacoOwned(sessionId, workspace)) return false;
+    try {
+      return !readdirSync(join(STATE_DIR, sessionId)).some(name => {
+        const m = /^inuse\.(\d+)\.lock$/.exec(name);
+        return !!m && Number(m[1]) !== process.pid;
+      });
+    } catch {
+      return true;
+    }
+  }
+
+  private async inUseVerdict(sessionId: string, session: CopilotSessionInstance): Promise<'free' | 'held' | 'unknown'> {
+    const metadata = (session as { rpc?: { metadata?: CopilotSessionInstance['rpc']['metadata'] } }).rpc?.metadata;
+    if (typeof metadata?.snapshot !== 'function') return this.inUseUnsupported(sessionId);
+    let snapshot: { alreadyInUse?: boolean } | undefined;
+    try {
+      snapshot = await metadata.snapshot();
+    } catch (e) {
+      console.warn(`[RESUME] In-use snapshot failed for ${sessionId}; not attaching:`, e instanceof Error ? e.message : e);
+      return 'unknown';
+    }
+    if (typeof snapshot?.alreadyInUse !== 'boolean') return this.inUseUnsupported(sessionId);
+    return snapshot.alreadyInUse ? 'held' : 'free';
+  }
+
+  /** An older runtime without `alreadyInUse`: the only fail-open case, logged once. */
+  private inUseUnsupported(sessionId: string): 'free' {
+    if (!this.inUseUnsupportedLogged.has(sessionId)) {
+      this.inUseUnsupportedLogged.add(sessionId);
+      console.warn(`[RESUME] Runtime did not report alreadyInUse for ${sessionId}; treating as free`);
+    }
+    return 'free';
+  }
+
+  /** Release an attach that was not admitted. On any failure the session is
+   *  marked heldElsewhere so no path re-attaches it until a human takes over. */
+  private async releaseUnadmitted(sessionId: string, client: CopilotClientInstance, session: CopilotSessionInstance, origin: string | undefined): Promise<void> {
+    let released = true;
+    try {
+      await client.rpc.sessions.releaseLock({ sessionId });
+    } catch (e) {
+      released = false;
+      console.error(`[RESUME] releaseLock failed for ${sessionId}:`, e instanceof Error ? e.message : e);
+    }
+    try {
+      await session.disconnect();
+    } catch (e) {
+      released = false;
+      console.error(`[RESUME] disconnect failed for ${sessionId}:`, e instanceof Error ? e.message : e);
+    }
+    if (!released) this.heldElsewhere.set(sessionId, origin);
+  }
+
+  /** Whether a refused attach left this session marked held elsewhere. */
+  isHeldElsewhere(sessionId: string): boolean {
+    return this.heldElsewhere.has(sessionId);
+  }
   
   /**
    * Internal resume implementation (called by resume() after mutex check)
@@ -1250,6 +1366,15 @@ export class SessionManager {
       return { sessionId, usedFallbackCwd };
     }
 
+    // In-use check (spec-session-in-use). Record a foreign origin before the
+    // resume below can rewrite client_name, and keep a session whose release
+    // failed unattached until a human takes it over.
+    const workspace = readSessionWorkspace(sessionId);
+    this.recordOriginClient(sessionId, workspace, false);
+    if (this.heldElsewhere.has(sessionId) && !this.mayTakeOver(config)) {
+      throw new SessionInUseError(this.heldElsewhere.get(sessionId));
+    }
+
     // Never-messaged session: created but never given a first turn, so the SDK
     // wrote workspace.yaml + Caco meta but NO events.jsonl (events are written
     // only on the first turn). A cold resumeSession of it throws "Session not
@@ -1271,6 +1396,11 @@ export class SessionManager {
     reconcileFork(sessionId);
     const eventsProbe = readSessionHeadResult(sessionId);
     if (!eventsProbe.ok && eventsProbe.kind === 'missing') {
+      // Same-id recreation only for a session Caco positively owns: recreating a
+      // foreign one would claim another app's session under its id.
+      if (!this.isCacoOwned(sessionId, workspace)) {
+        throw new Error(`Session ${sessionId} has no history and was not created by Caco; not recreating it`);
+      }
       console.log(`[RESUME] ${sessionId} has no events.jsonl (never messaged) — recreating under id as an empty session`);
       await this.create(cwd, {
         model: (config.modelOverride ?? readModelFromEvents(sessionId)) ?? DEFAULT_MODEL,
@@ -1370,6 +1500,12 @@ export class SessionManager {
       // what makes "set once, stays set" true across eviction, restart, and recreate.
       ...(storedPluginDirectories?.length && { pluginDirectories: storedPluginDirectories }),
       ...(this.contextTierFor(cacoModel ?? undefined) && { contextTier: this.contextTierFor(cacoModel ?? undefined) }),
+      // Diagnostics only: admission is decided by the metadata snapshot below.
+      onEvent: (event: { type: string; data?: { alreadyInUse?: boolean } }) => {
+        if (event.type === 'session.resume' && event.data?.alreadyInUse) {
+          console.log(`[RESUME] ${sessionId} session.resume event reports alreadyInUse`);
+        }
+      },
     } as ResumeSessionConfig;
 
     const MAX_REPAIR_ATTEMPTS = 3;
@@ -1389,8 +1525,9 @@ export class SessionManager {
         lastError = e;
         const msg = e instanceof Error ? e.message : String(e);
 
-        // Only auto-repair known recoverable session-history corruption errors.
-        if (!shouldAutoRepairSessionError(msg)) {
+        // Only auto-repair known recoverable session-history corruption errors,
+        // and never a session that may be another app's (spec-session-in-use).
+        if (!shouldAutoRepairSessionError(msg) || !this.mayRepairJournal(sessionId, workspace)) {
           this.handleClientError(e);
           throw e;
         }
@@ -1437,6 +1574,25 @@ export class SessionManager {
     }
     const session: CopilotSessionInstance = attemptedSession;
     const tSdk = performance.now() - tSdk0;
+
+    // Admission (spec-session-in-use): the awaited snapshot decides, before the
+    // handle is published. Unknown never admits.
+    const verdict = await this.inUseVerdict(sessionId, session);
+    if (verdict !== 'free') {
+      const origin = getSessionMeta(sessionId)?.originClient;
+      if (verdict === 'held' && this.mayTakeOver(config) && config.takeover!()) {
+        console.log(`[RESUME] ${sessionId} is open in another app; taken over by a human send`);
+      } else {
+        await this.releaseUnadmitted(sessionId, client, session, origin);
+        if (verdict === 'unknown') {
+          throw new Error(`Could not tell whether another app has session ${sessionId.slice(0, 8)} open. Try again.`);
+        }
+        console.log(`[RESUME] ${sessionId} is open in another app (${origin ?? 'unknown client'}); not attached (intent ${config.intent ?? 'automation'})`);
+        throw new SessionInUseError(origin);
+      }
+    }
+    this.heldElsewhere.delete(sessionId);
+
     this.activeSessions.set(sessionId, {
       cwd,
       session,
@@ -1960,6 +2116,7 @@ export class SessionManager {
         currentIntent,
         contextFiles,
         folder: meta?.folder,
+        ...(meta?.originClient && { originClient: meta.originClient }),
         orchestratedBy: meta?.orchestratedBy ?? null,
         isHerdParent: isHerdParent(sessionId),
       });

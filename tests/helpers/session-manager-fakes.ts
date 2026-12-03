@@ -22,14 +22,18 @@ export function fakeSdk(opts: { distinctClients?: boolean } = {}) {
     ping: vi.fn(async () => ({ message: 'ok', timestamp: new Date(0).toISOString() })),
     getState: vi.fn(() => 'connected'),
     createSession: vi.fn(async () => ({ sessionId: 'created', disconnect: vi.fn(async () => {}) })),
-    resumeSession: vi.fn(async () => ({ sessionId: 'resumed', disconnect: vi.fn(async () => {}) })),
+    resumeSession: vi.fn(async () => ({
+      sessionId: 'resumed',
+      disconnect: vi.fn(async () => {}),
+      rpc: { metadata: { snapshot: vi.fn(async () => ({ alreadyInUse: false })) } },
+    })),
     deleteSession: vi.fn(async () => {}),
     listModels: vi.fn(async () => []),
     rpc: {
       account: { getQuota: vi.fn(async () => ({ quotaSnapshots: {} })) },
       models: { list: vi.fn(async () => ({ models: [] })) },
       tools: { list: vi.fn(async () => ({ tools: [] })) },
-      sessions: { fork: vi.fn(async () => ({ sessionId: 'forked' })) },
+      sessions: { fork: vi.fn(async () => ({ sessionId: 'forked' })), releaseLock: vi.fn(async () => ({})) },
     },
   };
   return {
@@ -60,6 +64,7 @@ export function fakeStorage() {
       return true;
     }),
     setSessionOrder: vi.fn(),
+    hasValidText: (s: unknown) => typeof s === 'string' && s.trim().length > 0,
   };
 }
 

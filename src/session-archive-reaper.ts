@@ -72,6 +72,7 @@ export function isAutoArchiveEligible(
   if (facts.isBusy || facts.isActive || facts.isResuming) return false;
   if (facts.isParent) return false;
   if (meta.orchestratedBy) return false; // a herd child is load-bearing
+  if (meta.originClient) return false; // another app's session (spec-session-in-use)
   const anchor = archiveAnchorMs(meta, creationMs);
   if (anchor === null) return false;
   return now - anchor > thresholdMs;
@@ -117,6 +118,7 @@ export function overdueReason(
   if (facts.isActive) return 'still loaded (never released)';
   if (facts.isParent) return 'herd parent';
   if (meta.orchestratedBy) return 'herd child';
+  if (meta.originClient) return 'from another app (never auto-archived)';
   return null; // overdue and eligible — the sweep will take it
 }
 
@@ -130,7 +132,7 @@ export function overdueReason(
  */
 export function archiveEligibleAt(sessionId: string): number | null {
   const meta = getSessionMeta(sessionId);
-  if (!meta || meta.folder !== AUTO_ARCHIVE_FOLDER) return null;
+  if (!meta || meta.folder !== AUTO_ARCHIVE_FOLDER || meta.originClient) return null;
   const anchor = archiveAnchorMs(meta, null);
   return anchor === null ? null : anchor + AUTO_ARCHIVE_IDLE_MS;
 }
@@ -212,12 +214,13 @@ export type AutoParkSkipReason =
   | 'resuming'
   | 'herd'
   | 'scheduled'
+  | 'foreign'
   | 'maintenance'
   | 'metadata'
   | 'stale';
 
 export const AUTO_PARK_SKIP_ORDER: readonly AutoParkSkipReason[] = [
-  'busy', 'active', 'resuming', 'herd', 'scheduled', 'maintenance', 'metadata', 'stale',
+  'busy', 'active', 'resuming', 'herd', 'scheduled', 'foreign', 'maintenance', 'metadata', 'stale',
 ];
 
 export interface AutoParkStats {
@@ -227,7 +230,7 @@ export interface AutoParkStats {
 }
 
 function emptySkipped(): Record<AutoParkSkipReason, number> {
-  return { busy: 0, active: 0, resuming: 0, herd: 0, scheduled: 0, maintenance: 0, metadata: 0, stale: 0 };
+  return { busy: 0, active: 0, resuming: 0, herd: 0, scheduled: 0, foreign: 0, maintenance: 0, metadata: 0, stale: 0 };
 }
 
 export interface PickResult {
@@ -288,6 +291,7 @@ export function pickAutoParkCandidates(
     if (facts.isResuming) { stats.skipped.resuming++; continue; }
     if (facts.isParent || meta.orchestratedBy) { stats.skipped.herd++; continue; }
     if (meta.kind === 'scheduled') { stats.skipped.scheduled++; continue; }
+    if (meta.originClient) { stats.skipped.foreign++; continue; }
 
     candidates.push({ id, anchor });
   }
@@ -337,6 +341,7 @@ export function parkForAutoPark(id: string, now: number): AutoParkSkipReason | '
         if (meta.folder) { staleObserved = true; return; }
         if (meta.orchestratedBy) { staleObserved = true; return; }
         if (meta.kind === 'scheduled') { staleObserved = true; return; }
+        if (meta.originClient) { staleObserved = true; return; }
         meta.folder = AUTO_ARCHIVE_FOLDER;
         meta.autoArchiveTaggedAt = now;
       },

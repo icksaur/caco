@@ -189,6 +189,25 @@ describe('wake loop', () => {
     expect(t.wake('a')).toEqual(before);
   });
 
+  // spec-session-in-use A5: open in another app skips the occurrence.
+  it('a 409 SESSION_IN_USE skips the occurrence: the slot advances, lastResult skipped, not a failure', async () => {
+    t.advance(H);
+    const before = t.wake('a')!;
+    t.post.mockResolvedValueOnce({ status: 409, code: 'SESSION_IN_USE' } as never);
+    await t.mgr.tick();
+    const after = t.wake('a')!;
+    expect(after).toMatchObject({ lastResult: 'skipped', lastError: 'open in another app', consecutiveFailures: 0 });
+    expect(Date.parse(after.nextWakeAt)).toBe(t.now() + after.everyMinutes * 60_000);
+    expect(Date.parse(after.nextWakeAt)).toBeGreaterThan(Date.parse(before.nextWakeAt));
+    expect(after.pendingRun).toBeUndefined();
+    expect(after.history ?? []).toEqual(before.history ?? []);
+
+    // The same slot is not retried on the next tick.
+    t.post.mockClear();
+    await t.mgr.tick();
+    expect(t.post).not.toHaveBeenCalled();
+  });
+
   it('settles at the real end of the turn, keyed by session (A9, A10)', async () => {
     t.advance(H);
     await t.mgr.tick();

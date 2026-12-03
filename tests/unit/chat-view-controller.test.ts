@@ -106,7 +106,14 @@ vi.mock('../../public/ts/chat-draft-api.js', () => ({
   _resetDraftQueueForTests: vi.fn(),
 }));
 
+vi.mock('../../public/ts/message-streaming.js', () => ({
+  setResponseOptions: vi.fn(),
+  showInChatNotice: vi.fn(),
+  flushInChatNotice: vi.fn(),
+}));
+
 import { ChatViewController } from '../../public/ts/chat-view-controller.js';
+import { showInChatNotice, flushInChatNotice } from '../../public/ts/message-streaming.js';
 import { setViewState, getViewState } from '../../public/ts/view-controller.js';
 import { clearStatus, clearContextFooter, renderSessionStatus, renderNewChatStatus, setFooterOwner, isFooterOwner, updateContextUsage, updateThroughput, renderContextFooter, seedThroughput } from '../../public/ts/context-footer.js';
 import { loadModels } from '../../public/ts/model-selector.js';
@@ -400,6 +407,60 @@ describe('ChatViewController', () => {
       await cvc.activateSession('id');
 
       expect(cvc.getCwd()).toBe('/current');
+    });
+  });
+
+  // spec-session-in-use A4/A13
+  describe('sessions open in another app', () => {
+    const textarea = (value: string) => ({ value, dispatchEvent: vi.fn() });
+    const withForm = (ta: ReturnType<typeof textarea>) => {
+      (cvc as unknown as { activeForm: unknown }).activeForm = { textarea: ta };
+    };
+
+    it('activateSession shows the heldElsewhere notice after history loads', async () => {
+      vi.mocked(fetchWithTimeout).mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ sessionId: 'held', cwd: '/t', isBusy: false, heldElsewhere: { client: 'vscode-agent-host', message: 'open in VS Code' } }),
+      } as unknown as Response);
+
+      await cvc.activateSession('held');
+
+      expect(historyLoader.load).toHaveBeenCalledWith('held', undefined, false);
+      expect(showInChatNotice).toHaveBeenCalledWith('held', 'open in VS Code');
+      expect(flushInChatNotice).toHaveBeenCalledWith('held');
+      expect(vi.mocked(historyLoader.load).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(showInChatNotice).mock.invocationCallOrder[0]);
+    });
+
+    it('restores the raw prompt with whitespace intact into an empty input', () => {
+      vi.mocked(getActiveSessionId).mockReturnValue('s1');
+      const ta = textarea('');
+      withForm(ta);
+      cvc.restoreInUsePrompt('s1', '  line one\n\n  line two  \n', 'line one\n\n  line two');
+      expect(ta.value).toBe('  line one\n\n  line two  \n');
+      expect(ta.dispatchEvent).toHaveBeenCalled();
+    });
+
+    it('replaces an input that still holds the sent text', () => {
+      vi.mocked(getActiveSessionId).mockReturnValue('s1');
+      const ta = textarea('sent');
+      withForm(ta);
+      cvc.restoreInUsePrompt('s1', ' sent ', 'sent');
+      expect(ta.value).toBe(' sent ');
+    });
+
+    it('keeps a newer draft and appends the original after a blank line', () => {
+      vi.mocked(getActiveSessionId).mockReturnValue('s1');
+      const ta = textarea('newer thought');
+      withForm(ta);
+      cvc.restoreInUsePrompt('s1', 'original', 'original');
+      expect(ta.value).toBe('newer thought\n\noriginal');
+    });
+
+    it('restores into the draft cache for a session not on screen', () => {
+      vi.mocked(getActiveSessionId).mockReturnValue('other');
+      cvc.setDraftCache('s1', 'draft there');
+      cvc.restoreInUsePrompt('s1', 'original', 'original');
+      expect(cvc.getDraftCache('s1')).toBe('draft there\n\noriginal');
     });
   });
 

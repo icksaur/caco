@@ -732,4 +732,23 @@ describe('sessions route harness', () => {
     expect(res.status).toBe(500);
     expect((await res.json()).error).toContain('rpc exploded');
   });
+
+  // spec-session-in-use A3/A13: a held session still opens for viewing.
+  it('/resume of a session open in another app returns the normal payload plus heldElsewhere', async () => {
+    vi.mocked(sessionState.switchSession).mockResolvedValueOnce({ sessionId: inactiveId, heldElsewhere: { client: 'vscode-agent-host' } } as never);
+
+    const res = await postJson(`/sessions/${inactiveId}/resume`, {});
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ success: true, sessionId: inactiveId, cwd: process.cwd(), name: 'Inactive Session', eventVersion: 7 });
+    expect(body.heldElsewhere.client).toBe('vscode-agent-host');
+    expect(body.heldElsewhere.message).toMatch(/open in another app \(VS Code\)/);
+  });
+
+  it('/resume of an ordinary session carries no heldElsewhere', async () => {
+    const body = await (await postJson(`/sessions/${knownId}/resume`, {})).json();
+    expect(body.success).toBe(true);
+    expect(body).not.toHaveProperty('heldElsewhere');
+  });
 });

@@ -304,12 +304,13 @@ export class ChatFormController {
     formStateStore.set({ options: [] });
     this.refreshButton();
 
+    const rawDraft = this.textarea.value;
     this.textarea.value = '';
     this.resetTextareaHeight();
     this.clearDraft();
     removeImage();
 
-    dispatchPrompt({ message, imageData, newChat: isNewChat, cwd });
+    dispatchPrompt({ message, imageData, newChat: isNewChat, cwd, rawDraft });
   }
 
   /** Reset textarea height to single-line. Called after submit, on

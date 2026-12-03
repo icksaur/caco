@@ -134,7 +134,7 @@ describe('SessionState.ensureSession', () => {
     expect(id).toBe('saved-1');
     expect(state.getActiveSessionId()).toBe('saved-1');
     expect(state.getSessionIdForHistory()).toBe('saved-1');
-    expect(deps.sessionManager.resume).toHaveBeenCalledWith('saved-1', { toolFactory: config.toolFactory, excludedTools: ['disabled_tool'] });
+    expect(deps.sessionManager.resume).toHaveBeenCalledWith('saved-1', { toolFactory: config.toolFactory, excludedTools: ['disabled_tool'], intent: 'view' });
     expect(deps.sessionManager.create).not.toHaveBeenCalled();
     expect(deps.savePreferences).toHaveBeenLastCalledWith(expect.objectContaining({ lastSessionId: 'saved-1' }));
 
@@ -217,7 +217,7 @@ describe('SessionState transitions and preferences', () => {
 
     expect(result).toEqual({ sessionId: 'switch-1', usedFallbackCwd: '/fallback' });
     expect(state.getActiveSessionId('client-a')).toBe('switch-1');
-    expect(deps.sessionManager.resume).toHaveBeenCalledWith('switch-1', { toolFactory: config.toolFactory, excludedTools: ['disabled_tool'] });
+    expect(deps.sessionManager.resume).toHaveBeenCalledWith('switch-1', { toolFactory: config.toolFactory, excludedTools: ['disabled_tool'], intent: 'view' });
     expect(deps.savePreferences).toHaveBeenCalledWith(expect.objectContaining({ lastSessionId: 'switch-1', lastCwd: '/resumed-cwd' }));
   });
 
@@ -229,6 +229,21 @@ describe('SessionState transitions and preferences', () => {
     await expect(state.switchSession('missing', 'client-a')).rejects.toThrow('switch failed');
 
     expect(state.getActiveSessionId('client-a')).toBe('created-1');
+  });
+
+  // spec-session-in-use A13: selection is committed independently of the attach.
+  it('switchSession selects a session open in another app and reports heldElsewhere', async () => {
+    const { SessionInUseError } = await import('../../src/session-in-use.js');
+    const state = await createState(freshPreferences({ lastSessionId: null }));
+    await state.ensureSession('model', false, '/cwd', 'client-a');
+    deps.sessionManager.resume.mockRejectedValue(new SessionInUseError('vscode-agent-host'));
+    deps.sessionManager.getSessionCwd.mockReturnValue('/held-cwd');
+
+    const result = await state.switchSession('held-1', 'client-a');
+
+    expect(result).toEqual({ sessionId: 'held-1', heldElsewhere: { client: 'vscode-agent-host' } });
+    expect(state.getActiveSessionId('client-a')).toBe('held-1');
+    expect(deps.savePreferences).toHaveBeenLastCalledWith(expect.objectContaining({ lastSessionId: 'held-1', lastCwd: '/held-cwd' }));
   });
 
   it('prepareNewChat clears active and pending state while saving cwd preferences', async () => {

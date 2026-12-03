@@ -16,6 +16,7 @@ import { tmpdir } from 'os';
 import { sessionManager } from '../session-manager.js';
 import { setAutoContinuePrefProvider } from '../session-manager.js';
 import { sessionState } from '../session-state.js';
+import { SessionInUseError, consumeTakeoverToken, mintTakeoverToken } from '../session-in-use.js';
 import { setAppletUserState, setAppletNavigation, type NavigationContext } from '../applet-state.js';
 import { parseImageDataUrl } from '../image-utils.js';
 import { broadcastEvent, broadcastGlobalEvent, type SessionEvent } from './websocket.js';
@@ -194,7 +195,7 @@ function scheduleNetworkRetry(
 router.post('/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const requestId = (req.headers['x-request-id'] as string) || `srv-${Date.now().toString(36)}`;
-  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter } = req.body as {
+  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter, takeover } = req.body as {
     prompt?: string;
     imageData?: string;
     appletState?: Record<string, unknown>;
@@ -208,6 +209,8 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     mode?: 'immediate' | 'enqueue';
     /** ISO. A scheduler message not admitted by then is refused (spec-restart-resume). */
     notAfter?: unknown;
+    /** One-use take-over token from a prior SESSION_IN_USE 409 (human sends only). */
+    takeover?: unknown;
   };
   
   const clientId = req.headers['x-client-id'] as string | undefined;
@@ -399,8 +402,19 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
   if (!sessionManager.isActive(sessionId)) {
     try {
       console.log(`[DISPATCH:${requestId}] Resuming session ${sessionId}`);
-      await sessionManager.resume(sessionId, sessionState.getSessionConfig());
+      // Only a human send may take over a session open in another app, and only
+      // with the token from its earlier refusal (spec-session-in-use).
+      await sessionManager.resume(sessionId, {
+        ...sessionState.getSessionConfig(),
+        intent: source ? 'automation' : 'send',
+        ...(!source && typeof takeover === 'string' && { takeover: () => consumeTakeoverToken(sessionId, takeover) }),
+      });
     } catch (err) {
+      if (err instanceof SessionInUseError) {
+        if (tempFilePaths.length) await Promise.all(tempFilePaths.map(p => unlink(p).catch(() => {})));
+        res.status(409).json(sessionInUseBody(sessionId, err, !source));
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[DISPATCH] Resume failed for ${sessionId}:`, message);
       res.status(500).json({ error: `Failed to resume session: ${message}` });
@@ -463,6 +477,10 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     console.log(`[DISPATCH:${requestId}] Accepted for session ${sessionId}`);
     res.json({ ok: true, sessionId, correlationId: effectiveCorrelationId });
   } catch (err) {
+    if (err instanceof SessionInUseError) {
+      res.status(409).json(sessionInUseBody(sessionId, err, !source));
+      return;
+    }
     if (err instanceof DispatchHttpError) {
       res.status(err.status).json({ error: err.message, ...(err.code && { code: err.code }) });
       return;
@@ -472,6 +490,16 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     res.status(500).json({ error: `Dispatch failed: ${message}` });
   }
 });
+
+/** 409 body for a session open in another app. Only a human send gets a take-over token. */
+function sessionInUseBody(sessionId: string, err: SessionInUseError, human: boolean): Record<string, unknown> {
+  return {
+    error: err.message,
+    code: 'SESSION_IN_USE',
+    ...(err.client && { client: err.client }),
+    ...(human && { takeoverToken: mintTakeoverToken(sessionId) }),
+  };
+}
 
 /**
  * Callback types for dispatch observers
@@ -627,15 +655,17 @@ export async function dispatchMessage(
   };
 
   try {
-    // Ensure session is active (defensive - route handler should have done this)
+    // Ensure session is active (defensive - route handler should have done this).
+    // A cold recovery here is automation: it never takes over (spec-session-in-use).
+    const automationConfig = () => ({ ...sessionState.getSessionConfig(), intent: 'automation' as const });
     if (!sessionManager.isActive(sessionId)) {
-      await sessionManager.resume(sessionId, sessionState.getSessionConfig());
+      await sessionManager.resume(sessionId, automationConfig());
     }
     
     await sessionManager.ensureClientHealthy();
     
     if (!sessionManager.isActive(sessionId)) {
-      await sessionManager.resume(sessionId, sessionState.getSessionConfig());
+      await sessionManager.resume(sessionId, automationConfig());
     }
     
     const session = sessionManager.getSession(sessionId);
@@ -696,7 +726,7 @@ export async function dispatchMessage(
             isCompleted: () => dispatchCompleted,
             dropStaleSession: (id) => sessionManager.dropStaleSession(id),
             ensureClientHealthy: () => sessionManager.ensureClientHealthy(),
-            resume: () => sessionManager.resume(sessionId, sessionState.getSessionConfig()).then(() => {}),
+            resume: () => sessionManager.resume(sessionId, automationConfig()).then(() => {}),
             getSession: (id) => sessionManager.getSession(id),
             beforeSend,
             resetWatchdog: () => watchdog?.reset(),
@@ -835,7 +865,7 @@ export async function dispatchMessage(
             isCompleted: () => dispatchCompleted,
             dropStaleSession: (id) => sessionManager.dropStaleSession(id),
             ensureClientHealthy: () => sessionManager.ensureClientHealthy(),
-            resume: () => sessionManager.resume(sessionId, sessionState.getSessionConfig()).then(() => {}),
+            resume: () => sessionManager.resume(sessionId, automationConfig()).then(() => {}),
             getSession: (id) => sessionManager.getSession(id),
             beforeSend,
             resetWatchdog: () => watchdog?.reset(),
@@ -878,7 +908,10 @@ export async function dispatchMessage(
     if (!dispatchCompleted) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[DISPATCH:${rid}] Outer error:`, message);
-      onEvent({ type: 'session.error', data: { message, restorePrompt: true } });
+      onEvent({
+        type: 'session.error',
+        data: { message, restorePrompt: true, ...(error instanceof SessionInUseError && { code: 'SESSION_IN_USE' }) },
+      });
       await completeDispatch('outer-error');
       if (!sendStarted) throw error;
     }

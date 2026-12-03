@@ -16,8 +16,11 @@ const chatView = vi.hoisted(() => ({
   onNewSessionCreated: vi.fn(),
   restoreFailedPrompt: vi.fn(),
   restoreNewChatPrompt: vi.fn(),
+  restoreInUsePrompt: vi.fn(),
 }));
-const sessionTracker = vi.hoisted(() => ({ setBusy: vi.fn() }));
+const renderEvent = vi.hoisted(() => vi.fn());
+const showToast = vi.hoisted(() => vi.fn());
+const sessionTracker = vi.hoisted(() => ({ setBusy: vi.fn(), onChange: vi.fn(() => () => {}), isBusy: vi.fn(() => false) }));
 const fetchWithTimeout = vi.hoisted(() => vi.fn());
 
 vi.mock('../../public/ts/debug.js', () => ({ debug: vi.fn() }));
@@ -27,10 +30,11 @@ vi.mock('../../public/ts/app-state.js', () => ({
   isLoadingHistory: vi.fn(() => false),
   getSelectedModel: vi.fn(() => 'm'),
   notifyMessageSent: vi.fn(),
+  onSessionArchived: vi.fn(() => () => {}),
 }));
 vi.mock('../../public/ts/view-controller.js', () => ({ isViewState: vi.fn(() => false) }));
 vi.mock('../../public/ts/websocket.js', () => ({ onEvent: vi.fn(() => () => {}), onReconnect: vi.fn(() => () => {}) }));
-vi.mock('../../public/ts/toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('../../public/ts/toast.js', () => ({ showToast }));
 vi.mock('../../public/ts/applet-runtime.js', () => ({
   getAndClearPendingAppletState: vi.fn(() => null),
   getNavigationContext: vi.fn(() => null),
@@ -38,7 +42,7 @@ vi.mock('../../public/ts/applet-runtime.js', () => ({
 vi.mock('../../public/ts/terminal-events.js', () => ({ isTerminalEvent: vi.fn(() => false) }));
 vi.mock('../../public/ts/dom-regions.js', () => ({
   hasInserter: vi.fn(() => false),
-  ChatRegion: class { setupClickHandler() {} },
+  ChatRegion: class { setupClickHandler() {} renderEvent = renderEvent; },
   regions: { chat: { clear: vi.fn() } },
   CONTENT_EVENTS: [],
 }));
@@ -49,7 +53,7 @@ vi.mock('../../public/ts/fetch-timeout.js', () => ({ fetchWithTimeout }));
 vi.mock('../../public/ts/chat-view-controller.js', () => ({ chatView }));
 vi.mock('../../public/ts/form-state-store.js', () => ({ formStateStore: { set: vi.fn() } }));
 
-import { streamResponse } from '../../public/ts/message-streaming.js';
+import { streamResponse, initMessageStreaming, flushInChatNotice } from '../../public/ts/message-streaming.js';
 
 const okJson = (body: unknown) => ({ ok: true, json: vi.fn().mockResolvedValue(body) }) as unknown as Response;
 const errJson = (status: number, body: unknown) => ({ ok: false, status, json: vi.fn().mockResolvedValue(body) }) as unknown as Response;
@@ -122,5 +126,65 @@ describe('streamResponse failure recovery (P3-3b)', () => {
 
     expect(sessionTracker.setBusy).toHaveBeenCalledWith('sessX', false);
     expect(chatView.restoreFailedPrompt).toHaveBeenCalledWith('sessX');
+  });
+});
+
+// spec-session-in-use A4: a SESSION_IN_USE refusal is said in the chat.
+describe('streamResponse SESSION_IN_USE refusal', () => {
+  const inUse = (token?: string) => errJson(409, {
+    error: 'This session is open in another app (VS Code). Caco did not send your message.',
+    code: 'SESSION_IN_USE', client: 'vscode-agent-host', ...(token && { takeoverToken: token }),
+  });
+
+  beforeEach(() => { initMessageStreaming(); });
+
+  it('renders the in-chat session.error block, restores the raw prompt, clears busy and re-enables the form, no toast', async () => {
+    state.activeId = 'held';
+    fetchWithTimeout.mockResolvedValueOnce(inUse('tok-1'));
+
+    await streamResponse('fix it', 'm', '', false, undefined, '  fix it\n\n');
+
+    expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: expect.stringContaining('open in another app (VS Code)') } });
+    expect(chatView.restoreInUsePrompt).toHaveBeenCalledWith('held', '  fix it\n\n', 'fix it');
+    expect(chatView.restoreFailedPrompt).not.toHaveBeenCalled();
+    expect(sessionTracker.setBusy).toHaveBeenCalledWith('held', false);
+    expect(chatView.setFormEnabled).toHaveBeenCalledWith(true);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('stores the token for the next send to that session only, then drops it', async () => {
+    state.activeId = 'held';
+    fetchWithTimeout.mockResolvedValueOnce(inUse('tok-2'));
+    await streamResponse('a', 'm', '', false, undefined, 'a');
+
+    fetchWithTimeout.mockResolvedValueOnce(okJson({}));
+    await streamResponse('a', 'm', '', false, undefined, 'a');
+    const second = JSON.parse(fetchWithTimeout.mock.calls[1][1].body);
+    expect(second.takeover).toBe('tok-2');
+
+    fetchWithTimeout.mockResolvedValueOnce(okJson({}));
+    await streamResponse('b', 'm', '', false, undefined, 'b');
+    const third = JSON.parse(fetchWithTimeout.mock.calls[2][1].body);
+    expect(third).not.toHaveProperty('takeover');
+  });
+
+  it('queues the notice for a session not on screen and renders it when shown', async () => {
+    state.activeId = 'held';
+    fetchWithTimeout.mockResolvedValueOnce({
+      ok: false, status: 409,
+      json: async () => { state.activeId = 'other'; return { error: 'open elsewhere', code: 'SESSION_IN_USE', takeoverToken: 't' }; },
+    } as unknown as Response);
+
+    await streamResponse('x', 'm', '', false, undefined, 'x');
+    expect(renderEvent).not.toHaveBeenCalled();
+    expect(chatView.restoreInUsePrompt).toHaveBeenCalledWith('held', 'x', 'x');
+    expect(chatView.setFormEnabled).not.toHaveBeenCalled();
+
+    state.activeId = 'held';
+    flushInChatNotice('held');
+    expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: 'open elsewhere' } });
+    renderEvent.mockClear();
+    flushInChatNotice('held');
+    expect(renderEvent).not.toHaveBeenCalled();
   });
 });

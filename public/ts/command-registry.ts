@@ -8,6 +8,7 @@ import { setActiveContextBudget, setActiveReasoningEffort } from './context-foot
 import { archiveSession, stageSessionForArchive, renameSession, getCachedSessions } from './session-panel.js';
 import { isGlyphFolder, PIN_GLYPH } from './glyph-folder.js';
 import type { PopupItem } from './input-popup.js';
+import { humanHeaders } from './human-token.js';
 
 export interface Command {
   name: string;
@@ -573,7 +574,7 @@ async function invokeSkill(sessionId: string, name: string, input: string, origi
   try {
     const res = await fetch(`/api/sessions/${sessionId}/skill-invoke`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...humanHeaders() },
       body: JSON.stringify({ name, input, origin: 'user' }),
     });
     if (!res.ok) {

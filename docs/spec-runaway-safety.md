@@ -27,18 +27,25 @@ Units: Caco prices turns in credits; 1 credit is about $0.01.
 ### Definitions
 
 - **Human turn:** a dispatch admitted for a new message the user typed or tapped in a
-  Caco client (chat send or a pager send/option), identified at the route by a client
-  marker (`origin: 'user'` set only by the chat form and the pager) plus no `source`.
-  A missing `source` alone is not proof of a person.
+  Caco client (chat send or a pager send/option), identified at the route by the
+  client marker (`origin: 'user'`, set only by the chat form and the pager), no
+  `source`, and the page's human UI token in `X-Caco-Human` (see Threat model).
+  A missing `source` alone is not proof of a person, and neither is the marker
+  without the token: such a send is an automatic turn, never refused for it.
 - **Automatic turn:** every other dispatch, including continuations, retries, and SDK
   resends that inherit a human root (`humanRooted` lineage is kept for its existing
   uses, but does not make a follow-on a human turn for these limits), herd wakes,
   scheduler wakes, restart-resume, agent, peer, applet and auto-continue.
-- **Admission:** one shared function `admitDispatch(sessionId, kind)` called right
-  before the SDK send on every path (route dispatch, in-process continuations, retries,
-  steering, SDK resend). It reserves budget atomically and does the final breaker
-  check after any async preparation. It runs before side effects (clearing offers,
-  resetting counters), so a refusal changes nothing.
+- **Admission:** two steps on every path that sends to the SDK (route dispatch,
+  in-process continuations, retries, steering, SDK resend). `checkAdmission`
+  refuses before any side effect and changes nothing. `admitDispatch` is the
+  final check and the commit, run synchronously at the SDK handoff after all
+  fallible preparation (resume, client health, `beforeSend`): it reserves an
+  automatic turn's budget, or resets the window and clears the notice for a
+  human turn, and only then is the offer cleared and the message sent. A send
+  that throws before reaching the SDK returns its reservation
+  (`releaseAdmission`). So a refusal, a failed resume or a `SESSION_IN_USE`
+  changes nothing.
 
 ### Layer 1: herd stall guard
 
@@ -49,7 +56,10 @@ Specified in `spec-session-orchestration` (Guardrail 2), corrected here:
   not "progress".
 - Only **delivered** wakes count. `dispatchWake` returns a typed outcome (`admitted`,
   `busy`, `in-use`, `refused`, `failed`); the counter is advanced after an
-  `admitted` result, inside the per-parent serialized evaluation.
+  `admitted` result, inside the per-parent serialized evaluation. The wake asks
+  the route to `awaitAcceptance`, so `admitted` means the SDK accepted the send
+  (it resolved, or the turn started) within 30 s; a rejected or silent send is
+  `failed` and not counted. Resends of the same wake are one acceptance.
 - After `HERD_STALL_LIMIT` (10) delivered wakes over one unchanged signature, the
   parent is **paused** for herd wakes: `herdWakePaused: { at, signature }` in parent
   meta. A paused parent gets no automatic herd wake until the signature changes or a
@@ -101,10 +111,14 @@ Children are never disowned automatically.
 
 - **Feed:** a breaker ledger updated live from each turn's `assistant.usage` event
   (deduplicated by turn id), priced at the turn's model rates; a turn with no model
-  id or no rates is priced at the most expensive known rate for its token counts; a
-  dispatch that ends with no usage at all counts a fixed estimate (the session's last
-  priced turn). The ledger is persisted and restored before any boot producer
-  (restart-resume, herd boot scan, wakes) runs.
+  id or no rates is priced at the most expensive known rate for its token counts.
+  A usage event with no token counts is priced from the SDK billing figure
+  (`copilotUsage.totalNanoAiu`, 1 AIU counted as 1 credit) when it is present and
+  plausible; otherwise it is not accounting. A dispatch that ends with no usable
+  accounting counts a fixed estimate (the session's last priced turn). The ledger
+  is persisted (growth batched for 2 s, flushed synchronously before a managed
+  restart spawns its replacement and on SIGINT or a fatal exit) and restored
+  before any boot producer (restart-resume, herd boot scan, wakes) runs.
 - **Limits:** `COST_BREAKER_CREDITS_PER_HOUR` default 5,000 (about $50) and
   `COST_BREAKER_CREDITS_PER_DAY` default 30,000 (about $300), both rolling; `0`
   disables either. Preferences and env vars.
@@ -112,24 +126,60 @@ Children are never disowned automatically.
   finish (it can overshoot by what they spend; this is a circuit, not a hard ceiling).
   New automatic turns are refused (`503 { code: 'COST_BREAKER' }`), and so are human
   turns until the user acts.
-- **Resume:** "Allow my messages" in the notice or toast (and
+- **Resume:** "Allow my messages" in the breaker banner (and
   `POST /api/cost-breaker/allow-human`) lets human turns through while automation
   stays blocked; the spend history is kept. "Resume automation"
   (`POST /api/cost-breaker/reset`) clears the latch for automation only after the
   hourly window has fallen back under its limit, and is logged with the client and
-  time. Both actions are same-origin only and idempotent per trip.
+  time. Both actions need the same origin and the human UI token, and are
+  idempotent per trip. A reset while the day window is still over its limit
+  acknowledges that overage; the acknowledgement is dropped as soon as the day
+  total (before a new charge) is back under the limit, so a later fresh crossing
+  trips again.
+- **Banner:** the breaker has its own persistent banner, not the toast. It keeps
+  both actions, shows a failed action's error inline, is never replaced by an
+  unrelated toast, and leaves only when the state clears.
 - **State on reconnect:** the breaker state is part of the initial client payload, so
   a reloaded page shows it.
 
 ### Safety notice (all layers)
 
 When a layer stops a session's work, Caco persists a safety notice on the session
-(meta `safetyNotice: { layer, message, at }`), renders it in the chat as a
-`session.error`-style block (live and on history load), marks the session as waiting
-on the user so it appears on the pager (a pager card with the notice text, separate
-from offers), and raises the desktop notification. A human turn clears it. Human
-sends refused by the breaker restore the prompt through the same path as
-`SESSION_IN_USE`.
+(meta `safetyNotice: { layer, message, at }`), shows it in its own keyed element
+above the chat input (separate from transcript errors, so a history reload does
+not drop it), marks the session as waiting on the user so it appears on the pager
+(a pager card with the notice text, separate from offers), and raises the desktop
+notification. The live `caco.safety` event sets or clears it (`{ cleared: true }`),
+and the resume payload reconciles it on every history load and reconnect. A human
+turn clears it. Human sends refused by the breaker restore the prompt through the
+same path as `SESSION_IN_USE`.
+
+### Threat model (human turns and breaker actions)
+
+The limits must not be lifted by the automation they bound. A human turn resets
+a session's budget, and the breaker actions let turns through again, so both
+require the per-process human UI token (`src/human-token.ts`):
+
+- The server generates it at start and writes it only inline into the HTML of
+  `/` and `/pager.html` on a page navigation (`Sec-Fetch-Mode: navigate` to a
+  document or frame). A same-origin `fetch('/')` from an applet script carries
+  `Sec-Fetch-Mode: cors` or `same-origin` and gets the page without it. No JSON
+  API returns it.
+- The page reads it once into a module closure and deletes the global, and the
+  bootstrap script removes its own element, before any applet script runs. It
+  is never stored on `window`, in the DOM or in storage. The workflow runner and
+  session tools run in other processes and never receive it.
+- A request without a valid token is an automatic turn for `/messages` (never
+  refused for it), and 403 for the breaker actions (which also keep the
+  same-origin check).
+
+Residual risk, accepted: local code that can run as the user (a session tool,
+`curl`) can request the page itself without `Sec-Fetch-*` headers, or forge
+them, and read the token; an applet script in the page could create a frame of
+the Caco page or wrap `window.fetch` to observe the header on a later human
+send. The token stops accidental and casual self-unblocking (a session posting
+`origin: 'user'`, an applet calling the breaker routes), not a determined local
+process, which could also edit Caco's own state files.
 
 ### Visibility
 
@@ -239,3 +289,14 @@ window, honest overshoot, and restore-before-boot (8); reset keeps history and l
 human turns through while automation stays paused (9); typed refusal outcomes, a
 persisted safety notice with a pager card, and state on reconnect (10). Owner choices:
 20 automatic turns per session per hour, $50/hour and $300/day.
+
+### Review (2026-12-03, implementation)
+
+Folded: human turns and breaker actions need the human UI token, with the threat
+model above (1); admission is a side-effect-free check plus a commit at the SDK
+handoff, with a release for a send that never reached the SDK (2); the day window
+rearms against the pre-charge total (3); usage with no token counts uses the SDK
+billing figure or the dispatch estimate (4); the batched ledger is flushed before
+a managed restart and on exit (5); herd wakes count only SDK-accepted sends (6);
+the breaker has its own persistent banner (7); the safety notice is a keyed
+element reconciled from every resume payload, set and cleared live (8).

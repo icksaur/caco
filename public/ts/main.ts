@@ -2,6 +2,8 @@
  * Main entry point - ties all modules together
  */
 
+// First: take the human UI token off window before anything else runs (spec-runaway-safety).
+import { humanHeaders } from './human-token.js';
 import { withBase } from './base-path.js';
 import { setupImagePaste, removeImage } from './image-paste.js';
 import { initChatScroll } from './chat-scroll.js';
@@ -30,6 +32,7 @@ import { onGlobalEvent } from './websocket.js';
 import { adHocBar } from './adhoc-bar.js';
 import { initUsageDisplays, refreshUsageDisplays } from './usage-display.js';
 import { initCostBreakerUi } from './cost-breaker-ui.js';
+import { initSafetyNoticeUi } from './safety-notice-ui.js';
 import { getPanelState } from './panel-state.js';
 import { bindPanelStateToDom, readPanelStateFromDom } from './panel-dom-binder.js';
 import { installPagerBridge } from './pager-bridge.js';
@@ -107,6 +110,7 @@ document.addEventListener('DOMContentLoaded', () => {
       win: window,
       allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
       fetchFn: (...args) => fetch(...args),
+      humanHeaders,
     });
   }
 
@@ -158,6 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
     void loadSessions();
     initUsageDisplays();
   initCostBreakerUi();
+    initSafetyNoticeUi();
     
     registerPoundProvider(() => {
       return getCachedSessions()

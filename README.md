@@ -357,15 +357,21 @@ restart resume, and the continuations and retries of any turn) is
   hour, and 120 across all sessions. Your message on a session resets its
   window. Refusals are `429 AUTO_TURN_BUDGET`; a refused wake is skipped.
 - **Cost breaker.** When Caco spends 5,000 credits (about $50) in an hour or
-  30,000 (about $300) in a day, it stops all new turns. The toast offers
-  **Allow my messages** (your turns go through, automation stays stopped) and
-  **Resume automation** (allowed once the last hour is back under its limit).
-  Refusals are `503 COST_BREAKER`.
+  30,000 (about $300) in a day, it stops all new turns. A banner at the top of
+  the page offers **Allow my messages** (your turns go through, automation stays
+  stopped) and **Resume automation** (allowed once the last hour is back under
+  its limit); it stays until the breaker clears and shows a failed action's
+  error inline. Refusals are `503 COST_BREAKER`.
 
-Every stop shows in the session's chat, puts the session on the pager, sends a
-desktop notification and logs one `[SAFETY]` line. The session overview shows
-each session's automatic turns in the last hour, its stop and herd pause, and
-the instance breaker.
+Every stop shows as a notice above the session's chat input (kept until the
+stop is lifted), puts the session on the pager, sends a desktop notification and
+logs one `[SAFETY]` line. The session overview shows each session's automatic
+turns in the last hour, its stop and herd pause, and the instance breaker.
+
+Only the Caco page itself can make a human turn or press the breaker buttons:
+the server gives each page load a private token that the page sends with those
+requests. A script, a session tool or an applet that posts a message is an
+automatic turn.
 
 | Variable | Preference | Default | Effect |
 |---|---|---|---|

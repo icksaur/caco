@@ -1,15 +1,17 @@
 /**
- * Cost breaker toast (spec-runaway-safety Layer 4).
+ * Cost breaker banner (spec-runaway-safety Layer 4).
  *
- * Shows the instance breaker state with its two actions: "Allow my messages"
- * (human turns only) and "Resume automation" (clears the latch once the hourly
- * window is under its limit). State arrives in the session resume payload, on
- * page load and WebSocket reconnect (GET /api/cost-breaker), and live through
- * the `caco.costBreaker` global event, so a reloaded page shows it.
+ * A persistent banner, separate from the toast, that shows the instance
+ * breaker state with its two actions: "Allow my messages" (human turns only)
+ * and "Resume automation" (clears the latch once the hourly window is under its
+ * limit). A failed action shows its error inline and keeps the buttons; other
+ * toasts never replace it. It disappears only when the state clears. State
+ * arrives in the session resume payload, on page load and WebSocket reconnect
+ * (GET /api/cost-breaker), and live through the `caco.costBreaker` global event.
  */
 
 import { onGlobalEvent, onReconnect } from './websocket.js';
-import { showToast, hideToast } from './toast.js';
+import { humanHeaders } from './human-token.js';
 
 export interface BreakerState {
   latched: boolean;
@@ -21,46 +23,83 @@ export interface BreakerState {
   limits: { perHour: number; perDay: number };
 }
 
-let shown: string | null = null;
+let current: BreakerState | null = null;
+let errorText = '';
+let pending = false;
+
+function banner(): HTMLElement {
+  let el = document.getElementById('costBreakerBanner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'costBreakerBanner';
+    el.className = 'cost-breaker-banner';
+    el.setAttribute('role', 'alert');
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function button(label: string, path: 'allow-human' | 'reset'): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'cost-breaker-action';
+  b.textContent = label;
+  b.disabled = pending;
+  b.addEventListener('click', () => { void act(path); });
+  return b;
+}
+
+function render(): void {
+  const el = banner();
+  const state = current;
+  if (!state?.latched) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  const spent = `${Math.round(state.hourCredits)} credits in the last hour, ${Math.round(state.dayCredits)} today`;
+  const text = document.createElement('span');
+  text.className = 'cost-breaker-message';
+  text.textContent = state.humanAllowed
+    ? `Cost breaker: automation is stopped (${spent}). Your messages are allowed.`
+    : `Cost breaker tripped: Caco stopped all turns (${spent}).`;
+  const actions = document.createElement('span');
+  actions.className = 'cost-breaker-actions';
+  if (!state.humanAllowed) actions.appendChild(button('Allow my messages', 'allow-human'));
+  actions.appendChild(button('Resume automation', 'reset'));
+  const error = document.createElement('span');
+  error.className = 'cost-breaker-error';
+  error.textContent = errorText;
+  error.hidden = !errorText;
+  el.replaceChildren(text, actions, error);
+  el.hidden = false;
+}
 
 async function act(path: 'allow-human' | 'reset'): Promise<void> {
+  pending = true;
+  errorText = '';
+  render();
   try {
-    const res = await fetch(`/api/cost-breaker/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    const res = await fetch(`/api/cost-breaker/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...humanHeaders() } });
     const data = await res.json().catch(() => ({})) as { error?: string; state?: BreakerState };
-    if (!res.ok) {
-      showToast(data.error || `HTTP ${res.status}`);
-      shown = null;
-      return;
-    }
-    if (data.state) applyBreakerState(data.state);
+    if (!res.ok) errorText = data.error || `HTTP ${res.status}`;
+    else if (data.state) current = data.state;
   } catch (e) {
-    showToast(`Cost breaker action failed: ${e instanceof Error ? e.message : String(e)}`);
-    shown = null;
+    errorText = `Cost breaker action failed: ${e instanceof Error ? e.message : String(e)}`;
+  } finally {
+    pending = false;
+    render();
   }
 }
 
-/** Render a breaker state. Idempotent: the same trip and permission is shown once. */
+/** Render a breaker state. A new trip or permission clears a stale error. */
 export function applyBreakerState(state: BreakerState | null | undefined): void {
   if (!state) return;
-  if (!state.latched) {
-    if (shown) hideToast();
-    shown = null;
-    return;
-  }
-  const key = `${state.trip ?? 0}:${state.humanAllowed}`;
-  if (shown === key) return;
-  shown = key;
-  const spent = `${Math.round(state.hourCredits)} credits in the last hour, ${Math.round(state.dayCredits)} today`;
-  const message = state.humanAllowed
-    ? `Cost breaker: automation is stopped (${spent}). Your messages are allowed.`
-    : `Cost breaker tripped: Caco stopped all turns (${spent}).`;
-  showToast(message, {
-    type: 'error',
-    actions: [
-      ...(state.humanAllowed ? [] : [{ label: 'Allow my messages', onClick: () => { void act('allow-human'); } }]),
-      { label: 'Resume automation', onClick: () => { void act('reset'); } },
-    ],
-  });
+  const changed = !current || current.latched !== state.latched || current.trip !== state.trip || current.humanAllowed !== state.humanAllowed;
+  current = state;
+  if (changed) errorText = '';
+  render();
 }
 
 async function refresh(): Promise<void> {
@@ -84,5 +123,8 @@ export function initCostBreakerUi(): void {
 
 /** Test seam. */
 export function _resetCostBreakerUi(): void {
-  shown = null;
+  current = null;
+  errorText = '';
+  pending = false;
+  document.getElementById('costBreakerBanner')?.remove();
 }

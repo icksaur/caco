@@ -125,6 +125,11 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 (function () {
   'use strict';
 
+  // The human UI token, injected inline by the server on a page navigation
+  // (spec-runaway-safety). Taken into this closure and removed from window.
+  var humanToken = typeof window.__cacoHumanToken === 'string' ? window.__cacoHumanToken : null;
+  try { delete window.__cacoHumanToken; } catch (e) { window.__cacoHumanToken = undefined; }
+
   var WAIT_MS = 10000;
   // Inside the portal the board comes from every instance through the portal
   // (spec-portal-pager); standalone it is this instance's /api/pager.
@@ -268,10 +273,12 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     return node;
   }
 
-  function post(url, body) {
+  function post(url, body, extraHeaders) {
+    var headers = { 'Content-Type': 'application/json' };
+    for (var k in (extraHeaders || {})) headers[k] = extraHeaders[k];
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify(body || {}),
     }).then(function (res) {
       if (res.ok) return null;
@@ -400,8 +407,8 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 
   function sendTo(entry, text) {
     if (bridge) return bridge.send(entry.key, text);
-    // origin 'user' marks a human turn (spec-runaway-safety).
-    return post('/api/sessions/' + encodeURIComponent(entry.sessionId) + '/messages', { prompt: text, origin: 'user' });
+    // origin 'user' plus this page's UI token marks a human turn (spec-runaway-safety).
+    return post('/api/sessions/' + encodeURIComponent(entry.sessionId) + '/messages', { prompt: text, origin: 'user' }, humanToken ? { 'X-Caco-Human': humanToken } : {});
   }
 
   function dismissAt(entry) {

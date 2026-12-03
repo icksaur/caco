@@ -53,6 +53,9 @@ vi.mock('../../public/ts/adhoc-bar.js', () => ({ adHocBar: { activateSession: vi
 vi.mock('../../public/ts/fetch-timeout.js', () => ({ fetchWithTimeout }));
 vi.mock('../../public/ts/chat-view-controller.js', () => ({ chatView }));
 vi.mock('../../public/ts/form-state-store.js', () => ({ formStateStore: { set: vi.fn() } }));
+const safetyUi = vi.hoisted(() => ({ setSessionSafetyNotice: vi.fn() }));
+vi.mock('../../public/ts/safety-notice-ui.js', () => safetyUi);
+vi.mock('../../public/ts/human-token.js', () => ({ humanHeaders: () => ({ 'X-Caco-Human': 'page-token' }) }));
 
 import { streamResponse, initMessageStreaming, flushInChatNotice } from '../../public/ts/message-streaming.js';
 
@@ -202,19 +205,46 @@ describe('streamResponse safety refusals (spec-runaway-safety)', () => {
     fetchWithTimeout.mockResolvedValueOnce(errJson(status, { error, code }));
     await streamResponse('do it', 'm', '', false, undefined, ' do it\n');
     expect(JSON.parse(fetchWithTimeout.mock.calls[0][1].body)).toMatchObject({ prompt: 'do it', origin: 'user' });
+    // The page's human UI token rides with every chat-form send (review 1).
+    expect(fetchWithTimeout.mock.calls[0][1].headers).toMatchObject({ 'X-Caco-Human': 'page-token' });
     expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: error } });
     expect(chatView.restoreInUsePrompt).toHaveBeenCalledWith('held', ' do it\n', 'do it');
     expect(sessionTracker.setBusy).toHaveBeenCalledWith('held', false);
     expect(showToast).not.toHaveBeenCalled();
   });
 
-  it('a live caco.safety event renders the notice in the chat of the session on screen', async () => {
+  it('a live caco.safety event sets the keyed notice of the session on screen, and cleared:true removes it (review 8)', async () => {
     const handler = wsHandlers[0];
     state.activeId = 'held';
     handler({ type: 'caco.safety', data: { layer: 3, message: 'Automatic turns paused', at: 'x' } });
-    expect(renderEvent).toHaveBeenCalledWith({ type: 'session.error', data: { message: 'Automatic turns paused' } });
-    renderEvent.mockClear();
+    expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Automatic turns paused', at: 'x' });
     handler({ type: 'caco.safety', data: { cleared: true } });
+    expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', null);
+    // Not a transcript error: nothing is rendered into the chat.
     expect(renderEvent).not.toHaveBeenCalled();
+  });
+
+  it('applies the live notice even while history is loading', async () => {
+    const appState = await import('../../public/ts/app-state.js');
+    vi.mocked(appState.isLoadingHistory).mockReturnValue(true);
+    try {
+      state.activeId = 'held';
+      wsHandlers[0]({ type: 'caco.safety', data: { layer: 4, message: 'Cost breaker tripped', at: 'y' } });
+      expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Cost breaker tripped', at: 'y' });
+    } finally {
+      vi.mocked(appState.isLoadingHistory).mockReturnValue(false);
+    }
+  });
+
+  it('a steer carries the human UI token', async () => {
+    const { dispatchSteer } = await import('../../public/ts/message-streaming.js');
+    const f = vi.fn().mockResolvedValue(okJson({}));
+    vi.stubGlobal('fetch', f);
+    try {
+      await dispatchSteer('s1', 'now');
+      expect(f.mock.calls[0][1].headers).toMatchObject({ 'X-Caco-Human': 'page-token' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

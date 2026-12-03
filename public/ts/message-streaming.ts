@@ -30,6 +30,8 @@ import { fetchWithTimeout } from './fetch-timeout.js';
 import { chatView } from './chat-view-controller.js';
 import { formStateStore } from './form-state-store.js';
 import { dropCachedTranscript } from './transcript-cache.js';
+import { humanHeaders } from './human-token.js';
+import { setSessionSafetyNotice } from './safety-notice-ui.js';
 
 let chatRegion: ChatRegion;
 
@@ -84,7 +86,7 @@ export function dispatchPrompt(args: {
 export function dispatchSteer(sessionId: string, message: string): Promise<Response> {
   return fetch(`/api/sessions/${sessionId}/messages`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...humanHeaders() },
     body: JSON.stringify({ prompt: message, mode: 'immediate', origin: 'user' }),
   });
 }
@@ -107,12 +109,16 @@ function handleEvent(event: SessionEvent): void {
     chatRegion.removeThinking();
   }
   
-  // A runaway-safety stop on this session (spec-runaway-safety): shown in the
-  // chat like a session.error block. The server persists it, so a reload shows it again.
+  // A runaway-safety stop on this session (spec-runaway-safety): shown in its own
+  // keyed notice, separate from transcript errors, and removed when the server
+  // clears it. The resume payload reconciles it on every (re)load.
   if (eventType === 'caco.safety') {
     const activeId = getActiveSessionId();
-    const message = typeof data.message === 'string' ? data.message : '';
-    if (activeId && message && !isLoadingHistory()) showInChatNotice(activeId, message);
+    if (!activeId) return;
+    if (data.cleared === true) setSessionSafetyNotice(activeId, null);
+    else if (typeof data.message === 'string' && data.message) {
+      setSessionSafetyNotice(activeId, { message: data.message, ...(typeof data.at === 'string' && { at: data.at }) });
+    }
     return;
   }
 
@@ -336,7 +342,9 @@ export async function streamResponse(prompt: string, model: string, imageData: s
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
-        'X-Request-Id': requestId
+        'X-Request-Id': requestId,
+        // A human turn (spec-runaway-safety): the page's UI token plus the origin marker.
+        ...humanHeaders(),
       },
       body: JSON.stringify({ 
         prompt, 
@@ -344,7 +352,6 @@ export async function streamResponse(prompt: string, model: string, imageData: s
         ...(appletState && { appletState }),
         appletNavigation,
         ...(takeover && { takeover }),
-        // A human turn (spec-runaway-safety): only the chat form and the pager send this.
         origin: 'user',
       })
     }, SEND_TIMEOUT_MS);

@@ -130,6 +130,9 @@ export class CostBreaker {
       this.seen.add(turnId);
       if (this.seen.size > SEEN_CAP) this.seen.delete(this.seen.values().next().value as string);
     }
+    // Rearm the day window against the total BEFORE this charge: an overage
+    // acknowledged earlier that has aged out must not hide a fresh crossing.
+    this.rearmDay();
     const bucket = Math.floor(this.opts.now() / BUCKET_MS) * BUCKET_MS;
     this.buckets.set(bucket, (this.buckets.get(bucket) ?? 0) + credits);
     const tripped = this.evaluate();
@@ -191,9 +194,9 @@ export class CostBreaker {
   /** Trip when a window is at or over its limit (an acknowledged day window waits
    *  until it has fallen back under). Returns true on a new trip. */
   evaluate(): boolean {
+    this.rearmDay();
     const { hour, day } = this.totals();
     const limits = this.opts.limits();
-    if (this.dayAcknowledged && !(limits.perDay > 0 && day >= limits.perDay)) this.dayAcknowledged = false;
     if (this.latch) return false;
     const window = limits.perHour > 0 && hour >= limits.perHour ? 'hour'
       : limits.perDay > 0 && day >= limits.perDay && !this.dayAcknowledged ? 'day' : null;
@@ -203,6 +206,13 @@ export class CostBreaker {
     this.persist();
     this.opts.onTrip?.(this.state());
     return true;
+  }
+
+  /** Drop an acknowledgement once the day window has fallen back under its limit. */
+  private rearmDay(): void {
+    if (!this.dayAcknowledged) return;
+    const limits = this.opts.limits();
+    if (!(limits.perDay > 0 && this.totals().day >= limits.perDay)) this.dayAcknowledged = false;
   }
 
   private prune(): void {

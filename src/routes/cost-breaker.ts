@@ -5,21 +5,22 @@
  *   POST /api/cost-breaker/allow-human  -> { ok, changed, state }
  *   POST /api/cost-breaker/reset        -> { ok, changed, state } | 409 { code: 'COST_BREAKER_OVER_LIMIT' }
  *
- * The two actions are browser-only: they require an Origin header from this
- * server's own origin, on top of the global same-origin guard, so a session's
- * own tools (which send no Origin) cannot clear the breaker they tripped.
- * Both are idempotent per trip.
+ * The two actions are for a person at a Caco page: they require an Origin
+ * header from this server's own origin and the page's human UI token
+ * (`X-Caco-Human`, src/human-token.ts), so neither a session's own tools nor an
+ * applet script can clear the breaker they tripped. Both are idempotent per trip.
  */
 
 import { Router, Request, Response } from 'express';
 import { isSameOriginRequest, trustedHosts } from '../security/same-origin.js';
+import { hasHumanToken } from '../human-token.js';
 import { allowHumanTurns, breakerState, resetBreaker } from '../dispatch-admission.js';
 
 const router = Router();
 
 function browserSameOrigin(req: Request, res: Response): boolean {
   const origin = req.headers.origin;
-  if (origin && isSameOriginRequest(origin, req.headers.host, trustedHosts)) return true;
+  if (origin && isSameOriginRequest(origin, req.headers.host, trustedHosts) && hasHumanToken(req.headers)) return true;
   res.status(403).json({ error: 'This action is only available from a Caco page on this server' });
   return false;
 }

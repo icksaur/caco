@@ -125,6 +125,22 @@ describe('Layer 1: herd stall guard (A1)', () => {
     expect(posts).toHaveLength(codes.length + HERD_STALL_LIMIT);
   });
 
+  it('a wake the SDK rejected (502 SEND_REJECTED) is not counted, and asks the route to await acceptance (review 6)', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    (globalThis.fetch as unknown as { mockImplementation: (f: (u: unknown, i: RequestInit) => Promise<Response>) => void }).mockImplementation(async (url, init) => {
+      const id = String(url).split('/sessions/')[1].split('/')[0];
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(body);
+      posts.push({ id, prompt: body.prompt as string });
+      return respond();
+    });
+    let rejected = 3;
+    respond = () => (rejected-- > 0 ? new Response(JSON.stringify({ code: 'SEND_REJECTED' }), { status: 502 }) : okResponse());
+    await parentIdles(100);
+    expect(posts).toHaveLength(3 + HERD_STALL_LIMIT);
+    expect(bodies.every(b => b.awaitAcceptance === true && b.source === 'system')).toBe(true);
+  });
+
   it('idle/inactive flips of the child are not progress', async () => {
     for (let i = 0; i < 100; i++) {
       env.active.set(C, i % 2 === 0);

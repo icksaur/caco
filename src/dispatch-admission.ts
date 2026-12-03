@@ -147,6 +147,13 @@ export function initRunawaySafety(dir: string, opts: { now?: () => number } = {}
   if (s.latched) console.warn(`[SAFETY] cost breaker is latched since ${s.trippedAt} (${s.window} window)`);
 }
 
+/** Write any batched ledger growth now, synchronously. Call before a managed
+ *  restart spawns the replacement and before exit. */
+export function flushRunawaySafety(): void {
+  if (breakerTimer) { clearTimeout(breakerTimer); breakerTimer = null; }
+  writeBreaker();
+}
+
 /** Test seam: forget persisted location and state. */
 export function _resetRunawaySafety(opts: { now?: () => number } = {}): void {
   if (breakerTimer) { clearTimeout(breakerTimer); breakerTimer = null; }
@@ -183,19 +190,15 @@ function breakerRefusal(sessionId: string, kind: DispatchKind): Refusal {
 }
 
 /**
- * Admit one dispatch. Call right before the send path's first side effect.
- * An admitted automatic turn reserves budget at once; a human turn resets the
- * session's budget window and clears its safety notice.
+ * Eligibility only: would this dispatch be admitted now? Changes no budget,
+ * window or notice (a refusal records its safety notice). Call it before a send
+ * path's side effects so a refusal leaves them untouched, then commit with
+ * `admitDispatch` at the SDK handoff.
  */
-export function admitDispatch(sessionId: string, kind: DispatchKind): Admission {
+export function checkAdmission(sessionId: string, kind: DispatchKind): Admission {
   if (breaker.refuses(kind)) return breakerRefusal(sessionId, kind);
-  if (kind === 'human') {
-    autoTurnBudget.resetSession(sessionId);
-    clearSafetyNotice(sessionId);
-    return { ok: true };
-  }
-  const limits = limitsProvider();
-  const check = autoTurnBudget.check(sessionId, limits);
+  if (kind === 'human') return { ok: true };
+  const check = autoTurnBudget.check(sessionId, limitsProvider());
   if (!check.ok) {
     const message = budgetMessage(check.scope, check.limit, check.retryAfterSec);
     if (setSafetyNotice(sessionId, 3, message.replace(/ in about \d+ min\./, ' within the hour.'))) {
@@ -203,13 +206,31 @@ export function admitDispatch(sessionId: string, kind: DispatchKind): Admission 
     }
     return { ok: false, status: 429, code: 'AUTO_TURN_BUDGET', message, retryAfterSec: check.retryAfterSec };
   }
-  autoTurnBudget.reserve(sessionId);
   return { ok: true };
 }
 
-/** The final breaker check right before the SDK send, after any async preparation. */
-export function finalBreakerCheck(sessionId: string, kind: DispatchKind): Admission {
-  return breaker.refuses(kind) ? breakerRefusal(sessionId, kind) : { ok: true };
+/**
+ * Admit and commit one dispatch: the final check, run synchronously right
+ * before the SDK send (after all fallible preparation). An admitted automatic
+ * turn reserves budget; a human turn resets the session's budget window and
+ * clears its safety notice. A send that then fails before reaching the SDK
+ * returns an automatic reservation with `releaseAdmission`.
+ */
+export function admitDispatch(sessionId: string, kind: DispatchKind): Admission {
+  const a = checkAdmission(sessionId, kind);
+  if (!a.ok) return a;
+  if (kind === 'human') {
+    autoTurnBudget.resetSession(sessionId);
+    clearSafetyNotice(sessionId);
+  } else {
+    autoTurnBudget.reserve(sessionId);
+  }
+  return { ok: true };
+}
+
+/** Return an automatic reservation for a send that never reached the SDK. */
+export function releaseAdmission(sessionId: string, kind: DispatchKind): void {
+  if (kind === 'auto') autoTurnBudget.release(sessionId);
 }
 
 /** Whether an automatic turn would be admitted now, without reserving (restart-resume). */
@@ -234,22 +255,46 @@ function tokens(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
 }
 
+/** nano-AIU per credit when the SDK reports only its own billing figure
+ *  (`copilotUsage.totalNanoAiu`, the per-call value usage-metrics sums as
+ *  `sdkNanoAiu`): 1 AIU is counted as 1 credit. */
+export const NANO_AIU_PER_CREDIT = 1e9;
+/** Larger SDK figures are treated as corrupt, not as spend. */
+const MAX_SDK_CREDITS_PER_TURN = 1e6;
+
+/** Credits from the SDK's billing figure, or null when absent or not plausible. */
+export function sdkBilledCredits(nanoAiu: unknown): number | null {
+  if (typeof nanoAiu !== 'number' || !Number.isFinite(nanoAiu) || nanoAiu <= 0) return null;
+  const credits = nanoAiu / NANO_AIU_PER_CREDIT;
+  return credits <= MAX_SDK_CREDITS_PER_TURN ? credits : null;
+}
+
 /** Price one live `assistant.usage` event and feed it to the breaker, deduplicated
  *  by the event id. A turn with no model id or no rates is priced at the most
- *  expensive known rate. */
-export function recordUsageEvent(sessionId: string, event: { id?: unknown; data?: unknown }, models: readonly PricedModel[]): void {
+ *  expensive known rate. An event with no token counts falls back to the SDK's
+ *  billing figure. Returns whether usable accounting was recorded; when it is
+ *  false the dispatch is charged an estimate at its end. */
+export function recordUsageEvent(sessionId: string, event: { id?: unknown; data?: unknown }, models: readonly PricedModel[]): boolean {
   const prop = <T>(key: string): T | undefined => extractProperty<T>(event as Parameters<typeof extractProperty>[0], key);
   const input = tokens(prop('inputTokens'));
   const cached = tokens(prop('cacheReadTokens'));
+  const output = tokens(prop('outputTokens'));
+  const id = typeof event.id === 'string' && event.id ? event.id : null;
+  if (input === 0 && cached === 0 && output === 0) {
+    const billed = sdkBilledCredits(prop<{ totalNanoAiu?: unknown }>('copilotUsage')?.totalNanoAiu);
+    if (billed === null) return false;
+    recordTurnSpend(sessionId, id, billed);
+    return true;
+  }
   const model = prop<string>('model');
   const credits = priceTurn({
     model: typeof model === 'string' && model ? model : null,
     freshInputTokens: Math.max(0, input - cached),
     cachedTokens: cached,
-    outputTokens: tokens(prop('outputTokens')),
+    outputTokens: output,
   }, models);
-  const id = typeof event.id === 'string' && event.id ? event.id : null;
   recordTurnSpend(sessionId, id, credits);
+  return true;
 }
 
 /** A dispatch reached the SDK but reported no usage: count an estimate. */

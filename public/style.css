@@ -502,6 +502,61 @@ h1 {
   font-size: 0.85rem;
 }
 
+/* Runaway safety (spec-runaway-safety): the instance cost breaker banner and a
+   session's standing safety notice. Both persist until the state clears. */
+.cost-breaker-banner {
+  position: fixed;
+  top: var(--space-md);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1001;
+  max-width: 90%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-md);
+  color: var(--color-text-bright);
+  box-shadow: 0 4px 12px var(--color-shadow-heavy);
+}
+
+.cost-breaker-banner[hidden],
+.safety-notice-banner[hidden] { display: none; }
+
+.cost-breaker-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.cost-breaker-action {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.cost-breaker-error {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+  color: var(--color-error);
+}
+
+.safety-notice-banner {
+  margin: 0 var(--space-md) var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-md);
+  color: var(--color-text-bright);
+  font-size: 0.9rem;
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;

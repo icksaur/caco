@@ -180,7 +180,62 @@ describe('Layer 4: cost breaker (A5)', () => {
     expect(metas.get('s1')!.safetyNotice).toMatchObject({ layer: 4 });
     expect(adm.admitDispatch('s2', 'auto')).toMatchObject({ ok: false, status: 503, code: 'COST_BREAKER' });
     expect(adm.admitDispatch('s2', 'human')).toMatchObject({ ok: false, status: 503, code: 'COST_BREAKER' });
-    expect(adm.finalBreakerCheck('s2', 'auto').ok).toBe(false);
+    expect(adm.checkAdmission('s2', 'auto').ok).toBe(false);
+  });
+
+  it('an aged-out daily overage does not hide a fresh crossing (review 3)', () => {
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perHour: 0, perDay: 100 }));
+    adm.recordTurnSpend('s1', 'a', 80);
+    clock += 12 * H;
+    adm.recordTurnSpend('s1', 'b', 20);
+    expect(adm.breakerState()).toMatchObject({ latched: true, window: 'day' });
+    expect(adm.resetBreaker('test').ok).toBe(true);
+    // The 80 ages out: the day window is back to 20, under the limit.
+    clock += 12 * H + 2 * 60_000;
+    expect(adm.breakerState()).toMatchObject({ latched: false, dayCredits: 20 });
+    adm.recordTurnSpend('s1', 'c', 85);
+    expect(adm.breakerState()).toMatchObject({ latched: true, window: 'day', dayCredits: 105 });
+  });
+
+  it('usage with no token counts uses the SDK billing figure, else is not accounting (review 4)', () => {
+    expect(adm.recordUsageEvent('s1', { id: 'z-1', data: { model: 'cheap', copilotUsage: { totalNanoAiu: 3 * adm.NANO_AIU_PER_CREDIT } } }, models)).toBe(true);
+    expect(adm.breakerState().hourCredits).toBe(3);
+    expect(adm.recordUsageEvent('s1', { id: 'z-2', data: { model: 'cheap' } }, models)).toBe(false);
+    expect(adm.recordUsageEvent('s1', { id: 'z-3', data: { copilotUsage: { totalNanoAiu: -5 } } }, models)).toBe(false);
+    expect(adm.recordUsageEvent('s1', { id: 'z-4', data: { copilotUsage: { totalNanoAiu: Number.NaN } } }, models)).toBe(false);
+    expect(adm.breakerState().hourCredits).toBe(3);
+    expect(adm.sdkBilledCredits(1e30)).toBeNull();
+  });
+
+  it('flushRunawaySafety writes batched ledger growth at once (review 5)', async () => {
+    const dir = freshDir();
+    adm.initRunawaySafety(dir, { now });
+    adm.recordTurnSpend('s1', 'a', 10);
+    // Ledger growth without a latch change is batched for 2 s.
+    adm.recordTurnSpend('s1', 'b', 15);
+    const { readFileSync } = await import('fs');
+    const read = () => { try { return JSON.parse(readFileSync(join(dir, 'cost-breaker.json'), 'utf8')) as { buckets: Array<[number, number]> }; } catch { return { buckets: [] }; } };
+    const sum = () => read().buckets.reduce((s, [, c]) => s + c, 0);
+    expect(sum()).toBeLessThan(25);
+    adm.flushRunawaySafety();
+    expect(sum()).toBe(25);
+  });
+
+  it('checkAdmission changes nothing; admitDispatch commits; releaseAdmission returns an automatic reservation (review 2)', () => {
+    admitN('s1', 5);
+    expect(adm.checkAdmission('s1', 'auto').ok).toBe(true);
+    expect(adm.checkAdmission('s1', 'human').ok).toBe(true);
+    expect(adm.autoTurns1h('s1')).toBe(5);
+    metas.set('s1', { name: '', safetyNotice: { layer: 3, message: 'm', at: 'T' } });
+    expect(adm.checkAdmission('s1', 'human').ok).toBe(true);
+    expect(metas.get('s1')!.safetyNotice).toBeDefined();
+    expect(adm.admitDispatch('s1', 'auto').ok).toBe(true);
+    expect(adm.autoTurns1h('s1')).toBe(6);
+    adm.releaseAdmission('s1', 'auto');
+    expect(adm.autoTurns1h('s1')).toBe(5);
+    expect(adm.admitDispatch('s1', 'human').ok).toBe(true);
+    expect(adm.autoTurns1h('s1')).toBe(0);
+    expect(metas.get('s1')!.safetyNotice).toBeUndefined();
   });
 
   it('trips on the daily limit for a slow sustained spend', () => {
@@ -255,13 +310,22 @@ describe('cost breaker routes (A5)', () => {
     try { return await fn(`http://127.0.0.1:${port}/api`, port); } finally { server.close(); }
   }
 
-  it('GET returns the state; actions need a same-origin browser Origin; reset over the limit is 409', async () => {
+  it('GET returns the state; actions need a same-origin Origin and the human UI token; reset over the limit is 409', async () => {
     adm.recordTurnSpend('s1', 'a', 6000);
+    const { _humanTokenForTests } = await import('../../src/human-token.js');
     await withServer(async (base, port) => {
-      const origin = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' };
+      const sameOrigin = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' };
+      const origin = { ...sameOrigin, 'X-Caco-Human': _humanTokenForTests() };
       expect(await (await fetch(`${base}/cost-breaker`)).json()).toMatchObject({ latched: true, hourCredits: 6000 });
       expect((await fetch(`${base}/cost-breaker/allow-human`, { method: 'POST' })).status).toBe(403);
       expect((await fetch(`${base}/cost-breaker/reset`, { method: 'POST' })).status).toBe(403);
+      // Same origin without the token (an applet script, or a local tool forging Origin): refused.
+      expect((await fetch(`${base}/cost-breaker/allow-human`, { method: 'POST', headers: sameOrigin })).status).toBe(403);
+      expect((await fetch(`${base}/cost-breaker/reset`, { method: 'POST', headers: sameOrigin })).status).toBe(403);
+      expect((await fetch(`${base}/cost-breaker/allow-human`, { method: 'POST', headers: { ...sameOrigin, 'X-Caco-Human': 'forged' } })).status).toBe(403);
+      // The token without a same-origin Origin: refused.
+      expect((await fetch(`${base}/cost-breaker/reset`, { method: 'POST', headers: { 'X-Caco-Human': _humanTokenForTests() } })).status).toBe(403);
+      expect(adm.breakerState().humanAllowed).toBe(false);
       const allow = await fetch(`${base}/cost-breaker/allow-human`, { method: 'POST', headers: origin });
       expect(await allow.json()).toMatchObject({ ok: true, changed: true, state: { humanAllowed: true } });
       const reset = await fetch(`${base}/cost-breaker/reset`, { method: 'POST', headers: origin });

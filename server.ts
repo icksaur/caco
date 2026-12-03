@@ -38,7 +38,8 @@ import { createToolRevealTool } from './src/tool-reveal-tool.js';
 import type { SessionIdRef, ToolFactory } from './src/types.js';
 import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes, costBreakerRoutes } from './src/routes/index.js';
 import { initWatchRoutes } from './src/routes/watch.js';
-import { flushAll as flushAllFileEditsCardLists } from './src/file-edits-store.js';
+import { flushDurableState } from './src/shutdown-flush.js';
+import { injectHumanToken } from './src/human-token.js';
 import { initFileEditsRoutes, flushFileEditsCardList } from './src/routes/file-edits.js';
 import { legacyAppletRedirectTarget } from './src/legacy-applet-redirects.js';
 import { createGitEditPoller } from './src/git-edit-poller.js';
@@ -152,13 +153,14 @@ app.get('/', (req, res) => {
   // Served per request: a hub proxy may serve this page under a prefix
   // (spec-portal-single-port).
   res.setHeader('Cache-Control', 'no-store');
-  res.type('html').send(injectPageBase(cachedIndexHtml, pageBasePath(req.headers[BASE_PATH_HEADER.toLowerCase()])));
+  // The human UI token rides only in the page HTML (spec-runaway-safety).
+  res.type('html').send(injectPageBase(injectHumanToken(cachedIndexHtml, req.headers), pageBasePath(req.headers[BASE_PATH_HEADER.toLowerCase()])));
 });
 
 const cachedPagerHtml = readFileSync(join(__dirname, 'public', 'pager.html'), 'utf-8');
 app.get('/pager.html', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.type('html').send(injectPageBase(cachedPagerHtml, pageBasePath(req.headers[BASE_PATH_HEADER.toLowerCase()])));
+  res.type('html').send(injectPageBase(injectHumanToken(cachedPagerHtml, req.headers), pageBasePath(req.headers[BASE_PATH_HEADER.toLowerCase()])));
 });
 
 app.get('/api/info', (req, res) => {
@@ -288,6 +290,8 @@ async function start(): Promise<void> {
   // watchers — closing the HTTP server alone does not emit that event.
   setResumeWriter(ids => { writeResumeMarker(ids); });
   onAllIdle(() => {
+    // Runs before the replacement is spawned: it must read a complete ledger.
+    flushDurableState();
     try {
       wss.close();
       server.close();
@@ -527,7 +531,7 @@ function recordCrash(kind: string, err: unknown): void {
 // Graceful shutdown
 process.on('SIGINT', () => {
   console.log('\n✓ Shutting down gracefully...');
-  flushAllFileEditsCardLists();
+  flushDurableState();
   stopWakeManager();
   sessionState.shutdown()
     .then(() => sessionManager.shutdown())
@@ -567,7 +571,7 @@ process.on('uncaughtException', (err) => {
   console.error('[UNCAUGHT EXCEPTION]', err);
   recordCrash('uncaughtException', err);
   // Best-effort flush of in-memory state before dying.
-  try { flushAllFileEditsCardLists(); } catch { /* ignore */ }
+  flushDurableState();
   process.exit(1);
 });
 

@@ -23,6 +23,7 @@ import { loadApplet } from './applet-loader.js';
 import { showToast } from './toast.js';
 import { setResponseOptions, showInChatNotice, flushInChatNotice } from './message-streaming.js';
 import { applyBreakerState, type BreakerState } from './cost-breaker-ui.js';
+import { setSessionSafetyNotice } from './safety-notice-ui.js';
 import { adHocBar } from './adhoc-bar.js';
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { regions } from './dom-regions.js';
@@ -200,8 +201,8 @@ class ChatViewController {
       setResponseOptions(data.responseOptions?.length ? data.responseOptions : []);
       // Open in another app: viewable from disk, not attached (spec-session-in-use).
       if (data.heldElsewhere?.message) showInChatNotice(sessionId, data.heldElsewhere.message);
-      // A standing runaway-safety stop is replayed after history (spec-runaway-safety).
-      if (data.safetyNotice?.message) showInChatNotice(sessionId, data.safetyNotice.message);
+      // A standing runaway-safety stop, reconciled from the payload: set or cleared (spec-runaway-safety).
+      setSessionSafetyNotice(sessionId, data.safetyNotice ?? null);
       applyBreakerState(data.costBreaker);
       flushInChatNotice(sessionId);
       flight.end('showChat');
@@ -402,9 +403,18 @@ class ChatViewController {
    */
   async reloadHistory(sessionId: string): Promise<void> {
     try {
-      await fetchWithTimeout(`/api/sessions/${sessionId}/resume`, {
+      const res = await fetchWithTimeout(`/api/sessions/${sessionId}/resume`, {
         method: 'POST'
       }, RESUME_TIMEOUT_MS);
+      // The resume payload is authoritative for the safety notice and the
+      // breaker: a reconnect must not drop (or keep a stale) notice.
+      if (res.ok) {
+        const data = await res.json().catch(() => null) as { safetyNotice?: { message: string; at?: string } | null; costBreaker?: BreakerState } | null;
+        if (data) {
+          setSessionSafetyNotice(sessionId, data.safetyNotice ?? null);
+          applyBreakerState(data.costBreaker);
+        }
+      }
     } catch {
       // Resume failed — history load may still work from disk
     }

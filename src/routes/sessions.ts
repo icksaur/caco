@@ -44,6 +44,7 @@ import { wakeManager } from '../wake-runtime.js';
 import { summarizeWake } from '../wake-core.js';
 import { sessionHeldViewMessage, copySdkSessionTree } from '../session-in-use.js';
 import { breakerState } from '../dispatch-admission.js';
+import { hasHumanToken } from '../human-token.js';
 
 /** Written into an export's caco/<id>/ when the export also deletes the source
  *  (a migration). Import consumes it (spec-session-wake). */
@@ -541,7 +542,7 @@ router.post('/sessions/:sessionId/skill-invoke', async (req: Request, res: Respo
       await dispatchMessage(
         sessionId,
         agentPrompt,
-        { requestId, needsObservation: true, displayPrompt, humanRooted: true, kind: origin === 'user' ? 'human' : 'auto' },
+        { requestId, needsObservation: true, displayPrompt, humanRooted: true, kind: origin === 'user' && hasHumanToken(req.headers) ? 'human' : 'auto' },
         { onEvent: (evt) => broadcastEvent(sessionId, evt) }
       );
       res.json({ ok: true, sessionId });

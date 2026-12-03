@@ -104,6 +104,8 @@ export interface PagerBridgeDeps {
   win: BridgeWindow;
   allowed: readonly string[];
   fetchFn: typeof fetch;
+  /** The page's human UI token headers, sent with a send action (spec-runaway-safety). */
+  humanHeaders?: () => Record<string, string>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -166,7 +168,7 @@ export function installPagerBridge(deps: PagerBridgeDeps): { handle(e: MessageEv
     try {
       const res = await fetchFn(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(req.action === 'send' ? deps.humanHeaders?.() : {}) },
         body: JSON.stringify(body),
       });
       if (res.ok) {

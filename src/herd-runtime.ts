@@ -65,7 +65,9 @@ export async function dispatchWake(parentId: string, _readyCount: number, summar
     const res = await fetch(`${SERVER_URL}/api/sessions/${parentId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: summary, source: 'system' }),
+      // awaitAcceptance: answer 200 only once the SDK accepted the send, so a
+      // rejected send is not counted as a delivered wake.
+      body: JSON.stringify({ prompt: summary, source: 'system', awaitAcceptance: true }),
     });
     if (res.ok) return 'admitted';
     const body = await res.json().catch(() => ({})) as { code?: unknown };

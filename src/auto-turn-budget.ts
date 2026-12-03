@@ -84,6 +84,17 @@ export class AutoTurnBudget {
     this.persist();
   }
 
+  /** Undo the latest reservation for a send that never reached the SDK. */
+  release(sessionId: string): void {
+    const own = this.sessions.get(sessionId);
+    if (!own?.length) return;
+    const at = own.pop()!;
+    if (!own.length) this.sessions.delete(sessionId);
+    const i = this.instance.lastIndexOf(at);
+    if (i >= 0) this.instance.splice(i, 1);
+    this.persist();
+  }
+
   /** A human turn: the session starts a new window. The instance window stays. */
   resetSession(sessionId: string): void {
     if (!this.sessions.delete(sessionId)) return;

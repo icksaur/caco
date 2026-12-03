@@ -43,7 +43,8 @@ import { getLastAssistantMessage } from '../session-history.js';
 import { idleFeed } from '../idle-feed.js';
 import { needsTriage } from '../pager-view.js';
 import { emitTurnOutcome, emitTurnRetry } from '../turn-outcome.js';
-import { admitDispatch, finalBreakerCheck, recordUsageEvent, recordDispatchEstimate, type Admission, type DispatchKind } from '../dispatch-admission.js';
+import { admitDispatch, checkAdmission, releaseAdmission, recordUsageEvent, recordDispatchEstimate, type Admission, type DispatchKind } from '../dispatch-admission.js';
+import { hasHumanToken } from '../human-token.js';
 import { setTurnRoot, clearTurnRoot, setCommsGuardConfigProvider, resolveCommsGuardConfig } from '../comms-guard.js';
 import {
   TRANSIENT_RETRY_MAX, TRANSIENT_RETRY_IDENTIFIER, TRANSIENT_RETRY_PROMPT,
@@ -52,6 +53,11 @@ import {
 } from '../transient-retry.js';
 
 const router = Router();
+
+/** How long an `awaitAcceptance` send waits for the SDK to accept it. */
+export const SEND_ACCEPT_TIMEOUT_MS = 30_000;
+/** SDK events that prove a send was accepted (the turn started). */
+const ACCEPTANCE_EVENTS = new Set(['user.message', 'assistant.turn_start', 'assistant.usage', 'session.idle']);
 
 // Wire the auto-continue preference into SessionManager's hasPendingAutoContinue
 // predicate (spec-idle-authority) — injection so SessionManager needs no
@@ -196,7 +202,7 @@ function scheduleNetworkRetry(
 router.post('/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const requestId = (req.headers['x-request-id'] as string) || `srv-${Date.now().toString(36)}`;
-  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter, takeover, origin } = req.body as {
+  const { prompt, imageData, appletState, appletNavigation, source, appletSlug, fromSession, fromPeer, scheduleSlug, correlationId, mode, notAfter, takeover, origin, awaitAcceptance } = req.body as {
     prompt?: string;
     imageData?: string;
     appletState?: Record<string, unknown>;
@@ -212,11 +218,14 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     notAfter?: unknown;
     /** One-use take-over token from a prior SESSION_IN_USE 409 (human sends only). */
     takeover?: unknown;
-    /** 'user' from the Caco chat form and pager: with no `source`, a human turn (spec-runaway-safety). */
+    /** 'user' from the Caco chat form and pager: with no `source` and the page's human UI token, a human turn (spec-runaway-safety). */
     origin?: unknown;
+    /** Automation only: answer 200 only once the SDK accepted the send (herd wakes). */
+    awaitAcceptance?: unknown;
   };
-  // Only a fresh user action counts as a human turn; a missing source alone is not proof.
-  const kind: DispatchKind = origin === 'user' && !source ? 'human' : 'auto';
+  // Only a fresh user action at a Caco page counts as a human turn: the client
+  // marker plus the per-process UI token. Anything else is automatic, never refused for it.
+  const kind: DispatchKind = origin === 'user' && !source && hasHumanToken(req.headers) ? 'human' : 'auto';
   
   const clientId = req.headers['x-client-id'] as string | undefined;
   
@@ -286,6 +295,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
       res.status(400).json({ error: 'Cannot steer: session is not busy' });
       return;
     }
+    // Committed at the SDK handoff; a failed send returns the reservation.
     const steerAdmission = admitDispatch(sessionId, kind);
     if (!steerAdmission.ok) { sendRefusal(res, steerAdmission); return; }
     updateSessionMeta(sessionId, meta => {
@@ -303,6 +313,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
       } as unknown as SessionEvent);
       res.json({ ok: true, sessionId, steered: true });
     } catch (e) {
+      releaseAdmission(sessionId, kind);
       const msg = e instanceof Error ? e.message : String(e);
       res.status(500).json({ error: `Steer failed: ${msg}` });
     }
@@ -363,9 +374,11 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     }
   }
   
-  // Admission (spec-runaway-safety): the last check before this route's side
-  // effects, so a refusal leaves offers, counters and applet state untouched.
-  const admission = admitDispatch(sessionId, kind);
+  // Admission check (spec-runaway-safety): refuse before this route's side
+  // effects. Nothing is committed here; budget, the human reset, the notice
+  // clear and the offer clear happen at the SDK handoff in dispatchMessage, so a
+  // failed resume or a late refusal changes nothing.
+  const admission = checkAdmission(sessionId, kind);
   if (!admission.ok) {
     console.log(`[DISPATCH:${requestId}] Refused for session ${sessionId}: ${admission.code}`);
     sendRefusal(res, admission);
@@ -388,14 +401,16 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
   // must not wipe a card the human has not read yet. The wake's turn is then
   // judged against the offer stamp as it stands now: it earns the unobserved dot
   // only by writing a NEW offer (spec-observation-verdict-completeness).
+  // The clear itself runs once the send is admitted (onAdmitted below).
   let offerBaseline: { at: string | null } | undefined;
   if (source === 'scheduler') {
     offerBaseline = { at: getSessionMeta(sessionId)?.responseOptionsAt ?? null };
-  } else {
+  }
+  const clearOffer = source === 'scheduler' ? undefined : () => {
     updateSessionMeta(sessionId, meta => {
       if (meta.responseOptions) meta.responseOptions = undefined;
     }, { createIfMissing: false });
-  }
+  };
   // Pre-process images (multiple supported, newline-separated)
   if (imageData) {
     const imageStrings = imageData.split('\n').filter(Boolean);
@@ -484,7 +499,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
     await dispatchMessage(
       sessionId, 
       promptToSend, 
-      { tempFilePaths, clientId, correlationId: effectiveCorrelationId, requestId, needsObservation: !source || source === 'scheduler', ...(offerBaseline && { offerBaseline }), lineage: { depth: dispatchDepth, peerOrigin }, humanRooted: !source, kind, admitted: true },
+      { tempFilePaths, clientId, correlationId: effectiveCorrelationId, requestId, needsObservation: !source || source === 'scheduler', ...(offerBaseline && { offerBaseline }), lineage: { depth: dispatchDepth, peerOrigin }, humanRooted: !source, kind, ...(clearOffer && { onAdmitted: clearOffer }), ...(source && awaitAcceptance === true && { awaitAcceptanceMs: SEND_ACCEPT_TIMEOUT_MS }) },
       {
         onEvent: (evt) => broadcastEvent(sessionId, evt)
       }
@@ -574,11 +589,11 @@ function capturePriceContext(sessionId: string): {
 export async function dispatchMessage(
   sessionId: string,
   prompt: string,
-  options?: { tempFilePaths?: string[]; clientId?: string; correlationId?: string; requestId?: string; needsObservation?: boolean; offerBaseline?: { at: string | null }; displayPrompt?: string; beforeSend?: () => Promise<void>; lineage?: Partial<DispatchLineage>; humanRooted?: boolean; transientAttempt?: number; kind?: DispatchKind; admitted?: boolean },
+  options?: { tempFilePaths?: string[]; clientId?: string; correlationId?: string; requestId?: string; needsObservation?: boolean; offerBaseline?: { at: string | null }; displayPrompt?: string; beforeSend?: () => Promise<void>; lineage?: Partial<DispatchLineage>; humanRooted?: boolean; transientAttempt?: number; kind?: DispatchKind; onAdmitted?: () => void; awaitAcceptanceMs?: number },
   callbacks?: DispatchCallbacks
 ): Promise<void> {
   
-  const { tempFilePaths, correlationId, requestId, needsObservation, offerBaseline, displayPrompt, beforeSend, lineage, humanRooted, transientAttempt, admitted } = options || {};
+  const { tempFilePaths, correlationId, requestId, needsObservation, offerBaseline, displayPrompt, beforeSend, lineage, humanRooted, transientAttempt, onAdmitted, awaitAcceptanceMs } = options || {};
   // Everything but a fresh human send is automatic, including continuations and
   // retries of a human-rooted turn (spec-runaway-safety).
   const kind: DispatchKind = options?.kind ?? 'auto';
@@ -588,10 +603,10 @@ export async function dispatchMessage(
   if (sessionManager.isBusy(sessionId)) {
     throw new DispatchHttpError(409, 'Session is busy processing another message', 'SESSION_BUSY');
   }
-  // In-process sends (continuations, retries, fork, skills) are admitted here,
-  // before any of this function's side effects.
-  if (!admitted) {
-    const a = admitDispatch(sessionId, kind);
+  // Refuse before any of this function's side effects. Nothing is committed
+  // until the SDK handoff below (admitDispatch right before sendStream).
+  {
+    const a = checkAdmission(sessionId, kind);
     if (!a.ok) {
       console.log(`[DISPATCH:${rid}] Refused for session ${sessionId}: ${a.code}`);
       throw new DispatchHttpError(a.status, a.message, a.code);
@@ -633,6 +648,14 @@ export async function dispatchMessage(
   let sawUsage = false;
   let resendRefusal: string | undefined;
   let watchdog: ReturnType<typeof createWatchdog> | null = null;
+  // SDK acceptance of this logical send (one per dispatch, whatever the resends):
+  // true once the send resolves or the turn produces events, false if it is
+  // rejected without a successful resend. Only awaited with awaitAcceptanceMs.
+  let settleAcceptance: (ok: boolean) => void = () => {};
+  const acceptance = new Promise<boolean>(resolve => {
+    let settled = false;
+    settleAcceptance = ok => { if (!settled) { settled = true; resolve(ok); } };
+  });
 
   // Per-turn ledger for this request. Every `assistant.usage` appends one entry
   // carrying its OWN model, which is what lets an Auto request (whose captured
@@ -649,6 +672,7 @@ export async function dispatchMessage(
   const completeDispatch = async (reason: string): Promise<void> => {
     if (dispatchCompleted) return;
     dispatchCompleted = true;
+    settleAcceptance(false);
     watchdog?.cancel();
     sessionManager.endDispatch(sessionId, reason === 'session.idle');
     clearTurnRoot(sessionId);
@@ -777,6 +801,7 @@ export async function dispatchMessage(
           }).then((newUnsubscribe) => {
             if (newUnsubscribe) {
               unsubscribe = newUnsubscribe;
+              settleAcceptance(true);
             } else if (!dispatchCompleted) {
               // A null result means we did NOT resend. If the dispatch already
               // completed, the original finished on its own — nothing to report.
@@ -811,9 +836,11 @@ export async function dispatchMessage(
       watchdog?.notifyEvent(event.type);
       dispatchState.notifyActivity(sessionId, event.type);
       if (isModelOutputEvent(event.type)) sawModelOutput = true;
+      if (isModelOutputEvent(event.type) || ACCEPTANCE_EVENTS.has(event.type)) settleAcceptance(true);
       if (event.type === 'assistant.usage') {
-        sawUsage = true;
-        recordUsageEvent(sessionId, event, priceCtx.pricedModels);
+        // Usage with no token counts and no SDK billing figure is not accounting:
+        // the dispatch is then charged an estimate at its end.
+        if (recordUsageEvent(sessionId, event, priceCtx.pricedModels)) sawUsage = true;
       }
       const attempt = (transientAttempt ?? 0) + 1;
       if (event.type === 'session.error' && !sawModelOutput && attempt <= TRANSIENT_RETRY_MAX
@@ -882,19 +909,36 @@ export async function dispatchMessage(
     // Events stream via session.on(handleEvent) regardless.
     // Note: startDispatch is already done at the top of this function.
     broadcastGlobalEvent({ type: 'session.busy', data: { sessionId, isBusy: true } });
-    
-    // Final breaker check after the async preparation above (spec-runaway-safety).
-    const final = finalBreakerCheck(sessionId, kind);
-    if (!final.ok) {
-      unsubscribe();
-      throw new DispatchHttpError(final.status, final.message, final.code);
-    }
 
     console.log(`[DISPATCH:${rid}] Sending to SDK for session ${sessionId}`);
     try {
       if (beforeSend) await beforeSend();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[DISPATCH:${rid}] Send error:`, message);
+      onEvent({ type: 'session.error', data: { message, restorePrompt: true } });
+      void completeDispatch('send error');
+      unsubscribe();
+      throw err;
+    }
+
+    // Commit admission at the SDK handoff (spec-runaway-safety): every fallible
+    // preparation is behind us and nothing awaits between here and sendStream, so
+    // a refusal here, or any earlier failure, has spent no budget, reset no window
+    // and cleared no notice or offer.
+    const final = admitDispatch(sessionId, kind);
+    if (!final.ok) {
+      unsubscribe();
+      throw new DispatchHttpError(final.status, final.message, final.code);
+    }
+    try { onAdmitted?.(); } catch (err) {
+      console.warn(`[DISPATCH:${rid}] onAdmitted failed: ${(err as Error)?.name ?? 'error'}`);
+    }
+
+    try {
       const sendPromise = sessionManager.sendStream(sessionId, modelPrompt, messageOptions);
       sendStarted = true;
+      sendPromise.then(() => settleAcceptance(true), () => {});
       // The message (with any reminder) is now handed to the SDK, so it is safe to
       // advance the reminder signature. A send rejection retries with the same
       // messageOptions (reminder preserved); a pre-send throw skips this, so an
@@ -932,6 +976,7 @@ export async function dispatchMessage(
           }).then((newUnsubscribe) => {
             if (newUnsubscribe) {
               unsubscribe = newUnsubscribe;
+              settleAcceptance(true);
             } else if (!dispatchCompleted) {
               // A null result means we did NOT resend. If the dispatch already
               // completed, the original finished on its own — nothing to report.
@@ -953,6 +998,8 @@ export async function dispatchMessage(
         unsubscribe();
       });
     } catch (err) {
+      // sendStream threw before anything reached the SDK: return the reservation.
+      if (!sendStarted) releaseAdmission(sessionId, kind);
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[DISPATCH:${rid}] Send error:`, message);
       onEvent({ type: 'session.error', data: { message, restorePrompt: true } });
@@ -978,6 +1025,18 @@ export async function dispatchMessage(
       await completeDispatch('outer-error');
       if (!sendStarted) throw error;
     }
+  }
+
+  // An automated caller that counts deliveries (herd wakes) waits for the SDK to
+  // accept this logical send, bounded; a rejected or silent send is reported.
+  if (awaitAcceptanceMs && sendStarted) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const accepted = await Promise.race([
+      acceptance,
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), awaitAcceptanceMs); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (!accepted) throw new DispatchHttpError(502, 'The message was not accepted by the session', 'SEND_REJECTED');
   }
 }
 

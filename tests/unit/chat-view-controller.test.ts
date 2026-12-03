@@ -112,7 +112,12 @@ vi.mock('../../public/ts/message-streaming.js', () => ({
   flushInChatNotice: vi.fn(),
 }));
 
+vi.mock('../../public/ts/safety-notice-ui.js', () => ({ setSessionSafetyNotice: vi.fn() }));
+vi.mock('../../public/ts/cost-breaker-ui.js', () => ({ applyBreakerState: vi.fn() }));
+
 import { ChatViewController } from '../../public/ts/chat-view-controller.js';
+import { setSessionSafetyNotice } from '../../public/ts/safety-notice-ui.js';
+import { applyBreakerState } from '../../public/ts/cost-breaker-ui.js';
 import { showInChatNotice, flushInChatNotice } from '../../public/ts/message-streaming.js';
 import { setViewState, getViewState } from '../../public/ts/view-controller.js';
 import { clearStatus, clearContextFooter, renderSessionStatus, renderNewChatStatus, setFooterOwner, isFooterOwner, updateContextUsage, updateThroughput, renderContextFooter, seedThroughput } from '../../public/ts/context-footer.js';
@@ -432,24 +437,42 @@ describe('ChatViewController', () => {
       expect(vi.mocked(historyLoader.load).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(showInChatNotice).mock.invocationCallOrder[0]);
     });
 
-    // spec-runaway-safety A6: a standing safety notice and a tripped breaker show on history load.
-    it('activateSession replays the safety notice after history loads and shows the breaker toast', async () => {
+    // spec-runaway-safety A6 (review 8): the payload reconciles the keyed notice and the breaker on every load.
+    it('activateSession sets the safety notice from the payload and applies the breaker state', async () => {
+      const costBreaker = { latched: true, humanAllowed: false, trip: 1, window: 'hour', hourCredits: 5100, dayCredits: 5100, limits: { perHour: 5000, perDay: 30000 } };
+      const notice = { layer: 3, message: 'Automatic turns paused', at: '2026-12-03T00:00:00Z' };
       vi.mocked(fetchWithTimeout).mockResolvedValue({
         ok: true,
-        json: vi.fn().mockResolvedValue({
-          sessionId: 'stopped', cwd: '/t', isBusy: false,
-          safetyNotice: { layer: 3, message: 'Automatic turns paused', at: '2026-12-03T00:00:00Z' },
-          costBreaker: { latched: true, humanAllowed: false, trip: 1, window: 'hour', hourCredits: 5100, dayCredits: 5100, limits: { perHour: 5000, perDay: 30000 } },
-        }),
+        json: vi.fn().mockResolvedValue({ sessionId: 'stopped', cwd: '/t', isBusy: false, safetyNotice: notice, costBreaker }),
       } as unknown as Response);
 
       await cvc.activateSession('stopped');
 
-      expect(showInChatNotice).toHaveBeenCalledWith('stopped', 'Automatic turns paused');
-      expect(vi.mocked(historyLoader.load).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(showInChatNotice).mock.invocationCallOrder[0]);
-      expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/^Cost breaker tripped/), expect.objectContaining({
-        actions: [expect.objectContaining({ label: 'Allow my messages' }), expect.objectContaining({ label: 'Resume automation' })],
-      }));
+      expect(setSessionSafetyNotice).toHaveBeenCalledWith('stopped', notice);
+      expect(showInChatNotice).not.toHaveBeenCalledWith('stopped', 'Automatic turns paused');
+      expect(applyBreakerState).toHaveBeenCalledWith(costBreaker);
+
+      // A session with no standing notice clears any stale one.
+      vi.mocked(fetchWithTimeout).mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ sessionId: 'stopped', cwd: '/t', isBusy: false, safetyNotice: null }),
+      } as unknown as Response);
+      await cvc.activateSession('stopped');
+      expect(setSessionSafetyNotice).toHaveBeenLastCalledWith('stopped', null);
+    });
+
+    it('reloadHistory (reconnect) reconciles the notice and the breaker from the resume payload', async () => {
+      const costBreaker = { latched: false, humanAllowed: false, hourCredits: 0, dayCredits: 0, limits: { perHour: 5000, perDay: 30000 } };
+      const notice = { layer: 4, message: 'Cost breaker tripped', at: 'T' };
+      vi.mocked(fetchWithTimeout).mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue({ sessionId: 's1', safetyNotice: notice, costBreaker }) } as unknown as Response);
+      await cvc.reloadHistory('s1');
+      expect(setSessionSafetyNotice).toHaveBeenCalledWith('s1', notice);
+      expect(applyBreakerState).toHaveBeenCalledWith(costBreaker);
+      expect(historyLoader.load).toHaveBeenCalledWith('s1');
+
+      vi.mocked(fetchWithTimeout).mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue({ sessionId: 's1' }) } as unknown as Response);
+      await cvc.reloadHistory('s1');
+      expect(setSessionSafetyNotice).toHaveBeenLastCalledWith('s1', null);
     });
 
     it('restores the raw prompt with whitespace intact into an empty input', () => {

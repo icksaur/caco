@@ -301,7 +301,7 @@ Body:
 {
   "name": "code-review",
   "input": "check reliability",
-  "origin": "'user' (optional; the Caco client sends it, which makes the skill turn a human turn)"
+  "origin": "'user' (optional; the Caco client sends it with the X-Caco-Human page token, which makes the skill turn a human turn)"
 }
 ```
 
@@ -330,7 +330,8 @@ Returns: `{ "ok": true, "sessionId": "uuid" }`
   "notAfter": "ISO time (optional, scheduler messages only; 410 EXPIRED if not admitted by then)",
   "correlationId": "string (required for agent calls)",
   "takeover": "string (optional, human sends only: the takeoverToken from a SESSION_IN_USE 409)",
-  "origin": "'user' (optional; sent only by the Caco chat form and the pager. With no source it marks a human turn)"
+  "origin": "'user' (optional; sent only by the Caco chat form and the pager. With no source and the X-Caco-Human page token it marks a human turn)",
+  "awaitAcceptance": "true (optional, automation only: 200 only once the SDK accepted the send, else 502 SEND_REJECTED)"
 }
 ```
 Returns: `{ ok: true, sessionId: "uuid", correlationId: "turn id" }`
@@ -365,11 +366,21 @@ with 409 for a herd child. It runs as a new root turn, persisted with a
 `[peer:<instanceName>/<session8>]` prefix. `fromPeer` is an unauthenticated
 label and authorizes nothing (docs/spec-peer-session-tools.md).
 
-**Runaway safety (docs/spec-runaway-safety.md).** Every send is admitted once,
-before any side effect (offers, counters, applet state are left alone on a
-refusal). A **human turn** is a send with `origin: 'user'` and no `source`
-(steering included); everything else is an **automatic turn**, including a send
-with neither field, continuations, retries and SDK resends of a human turn.
+**Runaway safety (docs/spec-runaway-safety.md).** Every send is checked before
+any side effect and committed at the SDK handoff: a refusal, a failed resume or
+a `SESSION_IN_USE` spends no automatic-turn budget, resets no window and clears
+no offer or safety notice. A **human turn** is a send with `origin: 'user'`, no
+`source`, and the page's human UI token in the `X-Caco-Human` header (steering
+included). The token is a per-process random value the server writes only into
+the Caco page HTML on a page navigation; no JSON API returns it. Everything else
+is an **automatic turn**, including a send with `origin: 'user'` but no valid
+token (never refused for the missing token, only counted as automatic), a send
+with neither field, and continuations, retries and SDK resends of a human turn.
+
+`awaitAcceptance: true` (automation only; herd wakes use it) answers 200 only
+once the SDK accepted the send (the send resolved or the turn started), within
+30 s; otherwise 502 `SEND_REJECTED`. One logical send is reported once,
+whatever resends it took.
 
 **429 `AUTO_TURN_BUDGET`.** The session ran its automatic-turn budget for the
 rolling hour (default 20), or the instance ran its burst limit (default 120
@@ -1218,9 +1229,11 @@ stays blocked. Idempotent per trip. Returns `{ ok: true, changed, state }`.
 is still over its limit. Spend history is kept. Logged with the client and time.
 Returns `{ ok: true, changed, state }`.
 
-Both actions require a browser `Origin` header from this server's own origin,
-so a session's own tools cannot clear the breaker; requests without one get 403.
-Changes are pushed as the `caco.costBreaker` global event.
+Both actions require a browser `Origin` header from this server's own origin
+and the page's human UI token in `X-Caco-Human` (see Runaway safety under
+`/messages`), so neither a session's own tools nor an applet script can clear
+the breaker; requests without both get 403. Changes are pushed as the
+`caco.costBreaker` global event.
 
 ## Session Migration
 

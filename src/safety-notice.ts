@@ -1,7 +1,7 @@
 /**
  * Safety notice (spec-runaway-safety): the one visible trace of a runaway-safety
  * stop on a session. Persisted in meta (`safetyNotice`), pushed live to the chat
- * as a `caco.safety` event (rendered like `session.error`), put on the pager as
+ * as a `caco.safety` event (shown in its own keyed notice element), put on the pager as
  * its own card, and announced once through the idle feed, which drives the
  * desktop notification. A human turn clears it.
  */

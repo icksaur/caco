@@ -686,6 +686,10 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
     getSession.mockImplementation(() => null);
   });
   const exhaust = (id = 's1') => { for (let i = 0; i < 20; i++) expect(safety.admitDispatch(id, 'auto').ok).toBe(true); };
+  let token = '';
+  beforeAll(async () => { token = (await import('../../src/human-token.js'))._humanTokenForTests(); });
+  /** A send from the Caco chat form: the origin marker plus the page's human UI token. */
+  const postHuman = (path: string, body: Record<string, unknown>) => postJson(path, { ...body, origin: 'user' }, { 'X-Caco-Human': token });
 
   it('refuses an automatic turn over budget with 429 before any side effect (A4)', async () => {
     exhaust();
@@ -700,16 +704,36 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
     expect(routeMocks.sessionManager.startDispatch).not.toHaveBeenCalled();
   });
 
-  it('a missing source alone is automatic; origin user with no source is a human turn that resets the window (A4)', async () => {
+  it('a missing source alone is automatic; origin user with no source and the UI token is a human turn that resets the window (A4)', async () => {
     expect((await postJson('/sessions/s1/messages', { prompt: 'x' })).status).toBe(200);
     expect(safety.autoTurns1h('s1')).toBe(1);
     exhaust('s2');
-    const human = await postJson('/sessions/s2/messages', { prompt: 'go on', origin: 'user' });
+    const human = await postHuman('/sessions/s2/messages', { prompt: 'go on' });
     expect(human.status).toBe(200);
     expect(safety.autoTurns1h('s2')).toBe(0);
     // origin is ignored on an automation source
     exhaust('s3');
-    expect((await postJson('/sessions/s3/messages', { prompt: 'x', source: 'applet', appletSlug: 'a', origin: 'user' })).status).toBe(429);
+    expect((await postJson('/sessions/s3/messages', { prompt: 'x', source: 'applet', appletSlug: 'a', origin: 'user' }, { 'X-Caco-Human': token })).status).toBe(429);
+  });
+
+  it('a forged origin:user without the UI token is automatic, never refused for the missing token (review 1)', async () => {
+    // Under budget: admitted, but counted as automatic.
+    expect((await postJson('/sessions/s4/messages', { prompt: 'x', origin: 'user' })).status).toBe(200);
+    expect(safety.autoTurns1h('s4')).toBe(1);
+    // Over budget: a forged claim does not reset the window.
+    exhaust('s5');
+    expect((await postJson('/sessions/s5/messages', { prompt: 'x', origin: 'user' })).status).toBe(429);
+    expect((await postJson('/sessions/s5/messages', { prompt: 'x', origin: 'user' }, { 'X-Caco-Human': 'forged' })).status).toBe(429);
+    expect(safety.autoTurns1h('s5')).toBe(20);
+    // Steering too.
+    routeMocks.sessionManager.isBusy.mockReturnValue(true);
+    expect((await postJson('/sessions/s5/messages', { prompt: 'steer', mode: 'immediate', origin: 'user' })).status).toBe(429);
+    // The token alone, without the origin marker, is not a human turn either.
+    routeMocks.sessionManager.isBusy.mockReturnValue(false);
+    expect((await postJson('/sessions/s5/messages', { prompt: 'x' }, { 'X-Caco-Human': token })).status).toBe(429);
+    // The page token is accepted.
+    expect((await postHuman('/sessions/s5/messages', { prompt: 'x' })).status).toBe(200);
+    expect(safety.autoTurns1h('s5')).toBe(0);
   });
 
   it('a human steer is admitted over budget; an automatic steer is refused (A4)', async () => {
@@ -717,7 +741,49 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
     exhaust();
     expect((await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate' })).status).toBe(429);
     expect(routeMocks.sessionManager.sendStream).not.toHaveBeenCalled();
-    expect((await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate', origin: 'user' })).status).toBe(200);
+    expect((await postHuman('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate' })).status).toBe(200);
+  });
+
+  it('a failed automatic steer returns its reservation (review 2)', async () => {
+    routeMocks.sessionManager.isBusy.mockReturnValue(true);
+    routeMocks.sessionManager.sendStream.mockRejectedValueOnce(new Error('stream refused'));
+    expect((await postJson('/sessions/s1/messages', { prompt: 'steer', mode: 'immediate' })).status).toBe(500);
+    expect(safety.autoTurns1h('s1')).toBe(0);
+  });
+
+  it('a wake refused SESSION_IN_USE spends no budget (review 2)', async () => {
+    const { SessionInUseError } = await import('../../src/session-in-use.js');
+    routeMocks.sessionManager.isActive.mockReturnValue(false);
+    routeMocks.sessionManager.resume.mockRejectedValueOnce(new SessionInUseError('other-app'));
+    const res = await postJson('/sessions/s1/messages', { prompt: 'wake', source: 'scheduler', scheduleSlug: 'w' });
+    expect(res.status).toBe(409);
+    expect(safety.autoTurns1h('s1')).toBe(0);
+    routeMocks.sessionManager.isActive.mockReturnValue(true);
+  });
+
+  it('a human send that fails to resume keeps the budget window, notice and offer (review 2)', async () => {
+    exhaust();
+    const notices: Array<string | undefined> = [];
+    const { setSafetyNoticeDeps } = await import('../../src/safety-notice.js');
+    const metaWithNotice: Meta & { safetyNotice?: { layer: 3; message: string; at: string } } = meta;
+    metaWithNotice.safetyNotice = { layer: 3, message: 'paused', at: 'T' };
+    setSafetyNoticeDeps({
+      getMeta: () => metaWithNotice as never,
+      updateMeta: (_id, mutate) => { mutate(metaWithNotice as never); notices.push(metaWithNotice.safetyNotice?.message); return true; },
+      broadcast: () => {}, announce: () => {}, bump: () => {}, now: () => Date.now(),
+    });
+    try {
+      routeMocks.sessionManager.isActive.mockReturnValue(false);
+      routeMocks.sessionManager.resume.mockRejectedValueOnce(new Error('resume broke'));
+      const res = await postHuman('/sessions/s1/messages', { prompt: 'go on' });
+      expect(res.status).toBe(500);
+      expect(safety.autoTurns1h('s1')).toBe(20);
+      expect(metaWithNotice.safetyNotice).toMatchObject({ message: 'paused' });
+      expect(meta.responseOptions).toEqual(['Approve']);
+    } finally {
+      setSafetyNoticeDeps(null);
+      routeMocks.sessionManager.isActive.mockReturnValue(true);
+    }
   });
 
   it('continuations of a human message count as automatic turns (A4)', async () => {
@@ -728,7 +794,7 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
       await (rawDeps as { dispatch: (id: string, text: string) => Promise<void> }).dispatch(id, 'continue');
       return true;
     });
-    await postJson('/sessions/s1/messages', { prompt: 'go', origin: 'user' });
+    await postHuman('/sessions/s1/messages', { prompt: 'go' });
     expect(safety.autoTurns1h('s1')).toBe(0);
     emitters[0]({ type: 'session.idle', data: {} });
     await vi.waitFor(() => { expect(emitters).toHaveLength(2); });
@@ -747,16 +813,18 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
   it('a latched breaker refuses automatic and human turns with 503 until the user allows human turns (A5)', async () => {
     safety.recordTurnSpend('s9', 'big', 6000);
     expect((await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' })).status).toBe(503);
-    const human = await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' });
+    const human = await postHuman('/sessions/s1/messages', { prompt: 'x' });
     expect(human.status).toBe(503);
     expect(await human.json()).toMatchObject({ code: 'COST_BREAKER' });
     expect(meta.responseOptions).toEqual(['Approve']);
     safety.allowHumanTurns();
-    expect((await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' })).status).toBe(200);
+    // A forged human claim is still automatic, so still refused.
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' })).status).toBe(503);
+    expect((await postHuman('/sessions/s1/messages', { prompt: 'x' })).status).toBe(200);
     expect((await postJson('/sessions/s2/messages', { prompt: 'x', source: 'system' })).status).toBe(503);
   });
 
-  it('the final breaker check after async resume refuses a send, with the code on the event (A5)', async () => {
+  it('a breaker trip during the route resume refuses the send before any side effect (A5, review 2)', async () => {
     routeMocks.sessionManager.isActive.mockReturnValue(false);
     routeMocks.sessionManager.resume.mockImplementation(async () => {
       safety.recordTurnSpend('s9', 'trip', 6000);
@@ -765,13 +833,33 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
     const res = await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' });
     expect(res.status).toBe(503);
     expect(routeMocks.sessionManager.sendStream).not.toHaveBeenCalled();
-    expect(routeMocks.broadcastEvent).toHaveBeenCalledWith('s1', expect.objectContaining({ type: 'session.error', data: expect.objectContaining({ code: 'COST_BREAKER' }) }));
+    // A late refusal clears no offer and spends no budget (review 2).
+    expect(meta.responseOptions).toEqual(['Approve']);
+    expect(safety.autoTurns1h('s1')).toBe(0);
     routeMocks.sessionManager.resume.mockImplementation(async () => {});
     routeMocks.sessionManager.isActive.mockReturnValue(true);
   });
 
+  it('the final check at the SDK handoff refuses a send, with the code on the event, and commits nothing (A5, review 2)', async () => {
+    routeMocks.sessionManager.ensureClientHealthy.mockImplementationOnce(async () => {
+      safety.recordTurnSpend('s9', 'trip', 6000);
+    });
+    const res = await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' });
+    expect(res.status).toBe(503);
+    expect(routeMocks.sessionManager.sendStream).not.toHaveBeenCalled();
+    expect(meta.responseOptions).toEqual(['Approve']);
+    expect(safety.autoTurns1h('s1')).toBe(0);
+    expect(routeMocks.broadcastEvent).toHaveBeenCalledWith('s1', expect.objectContaining({ type: 'session.error', data: expect.objectContaining({ code: 'COST_BREAKER' }) }));
+  });
+
+  it('an admitted send clears the offer at the handoff (review 2)', async () => {
+    expect((await postJson('/sessions/s1/messages', { prompt: 'x', source: 'system' })).status).toBe(200);
+    expect(meta.responseOptions).toBeUndefined();
+    expect(routeMocks.updateSessionMeta.mock.invocationCallOrder[0]).toBeLessThan(routeMocks.sessionManager.sendStream.mock.invocationCallOrder[0]);
+  });
+
   it('live usage feeds the breaker once per turn id; in-flight turns finish after a trip (A5)', async () => {
-    expect((await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' })).status).toBe(200);
+    expect((await postHuman('/sessions/s1/messages', { prompt: 'x' })).status).toBe(200);
     const usage = { type: 'assistant.usage', id: 'turn-1', data: { model: 'nope', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0 } };
     emitters[0](usage);
     emitters[0](usage);
@@ -786,10 +874,30 @@ describe('runaway safety admission (spec-runaway-safety)', () => {
   });
 
   it('a dispatch that reaches the SDK but reports no usage counts an estimate (A5)', async () => {
-    await postJson('/sessions/s1/messages', { prompt: 'x', origin: 'user' });
+    await postHuman('/sessions/s1/messages', { prompt: 'x' });
     emitters[0]({ type: 'session.idle', data: {} });
     await vi.waitFor(() => { expect(routeMocks.handleSessionIdle).toHaveBeenCalledTimes(1); });
     const { DEFAULT_DISPATCH_ESTIMATE } = await import('../../src/cost-breaker.js');
     expect(safety.breakerState().hourCredits).toBe(DEFAULT_DISPATCH_ESTIMATE);
+  });
+
+  it('usage with no token counts and no billing figure is not free: the estimate is charged (review 4)', async () => {
+    await postHuman('/sessions/s1/messages', { prompt: 'x' });
+    emitters[0]({ type: 'assistant.usage', id: 'empty-1', data: { model: 'nope' } });
+    emitters[0]({ type: 'session.idle', data: {} });
+    await vi.waitFor(() => { expect(routeMocks.handleSessionIdle).toHaveBeenCalledTimes(1); });
+    const { DEFAULT_DISPATCH_ESTIMATE } = await import('../../src/cost-breaker.js');
+    expect(safety.breakerState().hourCredits).toBe(DEFAULT_DISPATCH_ESTIMATE);
+  });
+
+  it('awaitAcceptance answers 200 only when the SDK accepts, and 502 when the send is rejected (review 6)', async () => {
+    expect((await postJson('/sessions/s1/messages', { prompt: 'wake', source: 'system', awaitAcceptance: true })).status).toBe(200);
+    routeMocks.sessionManager.sendStream.mockImplementationOnce(() => Promise.reject(new Error('model refused')));
+    const rejected = await postJson('/sessions/s2/messages', { prompt: 'wake', source: 'system', awaitAcceptance: true });
+    expect(rejected.status).toBe(502);
+    expect(await rejected.json()).toMatchObject({ code: 'SEND_REJECTED' });
+    // Without the flag the route keeps answering at handoff (fire-and-forget send).
+    routeMocks.sessionManager.sendStream.mockImplementationOnce(() => Promise.reject(new Error('model refused')));
+    expect((await postJson('/sessions/s3/messages', { prompt: 'wake', source: 'system' })).status).toBe(200);
   });
 });

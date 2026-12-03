@@ -103,7 +103,7 @@ describe('Layer 3: automatic-turn budget (A4)', () => {
   });
 
   it('0 disables a limit', () => {
-    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perSession: 0 }));
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(), perSession: 0 }));
     admitN('s1', 100);
     expect(adm.admitDispatch('s2', 'auto').ok).toBe(true);
     for (let i = 0; i < 19; i++) adm.admitDispatch(`x${i}`, 'auto');
@@ -124,12 +124,10 @@ describe('Layer 3: automatic-turn budget (A4)', () => {
     expect(adm.wouldAdmitAuto('s2')).toBe(true);
   });
 
-  it('limits come from preferences, then env vars, then defaults', () => {
-    expect(adm.resolveSafetyLimits(null, {})).toEqual({ perSession: 20, instance: 120, perHour: 5000, perDay: 30000 });
-    expect(adm.resolveSafetyLimits(null, { CACO_AUTO_TURNS_PER_HOUR: '10', CACO_COST_BREAKER_CREDITS_PER_DAY: '0' }))
-      .toMatchObject({ perSession: 10, perDay: 0 });
-    expect(adm.resolveSafetyLimits({ autoTurnsPerHour: 5, costBreakerCreditsPerHour: -1 }, { CACO_AUTO_TURNS_PER_HOUR: '10' }))
-      .toMatchObject({ perSession: 5, perHour: 5000 });
+  it('limits come from env vars, then defaults', () => {
+    expect(adm.resolveSafetyLimits({})).toEqual({ perSession: 20, instance: 120, perHour: 5000, perDay: 30000 });
+    expect(adm.resolveSafetyLimits({ CACO_AUTO_TURNS_PER_HOUR: '10', CACO_COST_BREAKER_CREDITS_PER_DAY: '0', CACO_COST_BREAKER_CREDITS_PER_HOUR: '-1' }))
+      .toMatchObject({ perSession: 10, perDay: 0, perHour: 5000 });
   });
 });
 
@@ -184,7 +182,7 @@ describe('Layer 4: cost breaker (A5)', () => {
   });
 
   it('an aged-out daily overage does not hide a fresh crossing (review 3)', () => {
-    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perHour: 0, perDay: 100 }));
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(), perHour: 0, perDay: 100 }));
     adm.recordTurnSpend('s1', 'a', 80);
     clock += 12 * H;
     adm.recordTurnSpend('s1', 'b', 20);
@@ -293,7 +291,7 @@ describe('Layer 4: cost breaker (A5)', () => {
   });
 
   it('0 disables a window', () => {
-    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perHour: 0, perDay: 0 }));
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(), perHour: 0, perDay: 0 }));
     adm.recordTurnSpend('s1', 'a', 1_000_000);
     expect(adm.breakerState().latched).toBe(false);
   });
@@ -404,7 +402,7 @@ describe('incident replay (A7): 1 turn every 2 s at 4.45 credits', () => {
   });
 
   it('with Layers 1-3 off, the hourly breaker stops it under 5,000 credits plus in-flight overshoot', () => {
-    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perSession: 0, instance: 0 }));
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(), perSession: 0, instance: 0 }));
     let turns = 0;
     let refusal: adm.Admission = { ok: true };
     while (turns < 100_000) {
@@ -420,7 +418,7 @@ describe('incident replay (A7): 1 turn every 2 s at 4.45 credits', () => {
   });
 
   it('a sustained 4,000 credits an hour trips the daily window', () => {
-    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(null), perSession: 0, instance: 0 }));
+    adm.setSafetyLimitsProvider(() => ({ ...adm.resolveSafetyLimits(), perSession: 0, instance: 0 }));
     const every = Math.round(H * TURN / 4000);
     let turns = 0;
     let maxHour = 0;

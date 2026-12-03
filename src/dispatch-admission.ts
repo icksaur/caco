@@ -35,31 +35,23 @@ export const DEFAULT_COST_BREAKER_CREDITS_PER_DAY = 30000;
 
 export interface SafetyLimits extends AutoTurnLimits, BreakerLimits {}
 
-/** Limit preferences, read from web-preferences.json. */
-export interface SafetyPrefs {
-  autoTurnsPerHour?: unknown;
-  autoTurnsInstancePerHour?: unknown;
-  costBreakerCreditsPerHour?: unknown;
-  costBreakerCreditsPerDay?: unknown;
-}
-
 function nonNegative(v: unknown): number | undefined {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-/** Preference, then env var, then default. 0 disables a limit. */
-export function resolveSafetyLimits(prefs: SafetyPrefs | null | undefined, env: NodeJS.ProcessEnv = process.env): SafetyLimits {
-  const pick = (pref: unknown, envName: string, def: number) => nonNegative(pref) ?? nonNegative(env[envName]) ?? def;
+/** Env var, then default. 0 disables a limit. */
+export function resolveSafetyLimits(env: NodeJS.ProcessEnv = process.env): SafetyLimits {
+  const pick = (envName: string, def: number) => nonNegative(env[envName]) ?? def;
   return {
-    perSession: pick(prefs?.autoTurnsPerHour, 'CACO_AUTO_TURNS_PER_HOUR', DEFAULT_AUTO_TURNS_PER_HOUR),
-    instance: pick(prefs?.autoTurnsInstancePerHour, 'CACO_AUTO_TURNS_INSTANCE_PER_HOUR', DEFAULT_AUTO_TURNS_INSTANCE_PER_HOUR),
-    perHour: pick(prefs?.costBreakerCreditsPerHour, 'CACO_COST_BREAKER_CREDITS_PER_HOUR', DEFAULT_COST_BREAKER_CREDITS_PER_HOUR),
-    perDay: pick(prefs?.costBreakerCreditsPerDay, 'CACO_COST_BREAKER_CREDITS_PER_DAY', DEFAULT_COST_BREAKER_CREDITS_PER_DAY),
+    perSession: pick('CACO_AUTO_TURNS_PER_HOUR', DEFAULT_AUTO_TURNS_PER_HOUR),
+    instance: pick('CACO_AUTO_TURNS_INSTANCE_PER_HOUR', DEFAULT_AUTO_TURNS_INSTANCE_PER_HOUR),
+    perHour: pick('CACO_COST_BREAKER_CREDITS_PER_HOUR', DEFAULT_COST_BREAKER_CREDITS_PER_HOUR),
+    perDay: pick('CACO_COST_BREAKER_CREDITS_PER_DAY', DEFAULT_COST_BREAKER_CREDITS_PER_DAY),
   };
 }
 
-let limitsProvider: () => SafetyLimits = () => resolveSafetyLimits(null);
+let limitsProvider: () => SafetyLimits = () => resolveSafetyLimits();
 let now: () => number = () => Date.now();
 let breakerListener: ((s: BreakerState) => void) | null = null;
 let storeDir: string | null = null;
@@ -160,7 +152,7 @@ export function _resetRunawaySafety(opts: { now?: () => number } = {}): void {
   if (breakerTimer) { clearTimeout(breakerTimer); breakerTimer = null; }
   storeDir = null;
   now = opts.now ?? (() => Date.now());
-  limitsProvider = () => resolveSafetyLimits(null);
+  limitsProvider = () => resolveSafetyLimits();
   lastBreakerLatchJson = 'null';
   autoTurnBudget.load(null);
   breaker.load(null);

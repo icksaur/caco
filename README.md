@@ -373,17 +373,14 @@ the server gives each page load a private token that the page sends with those
 requests. A script, a session tool or an applet that posts a message is an
 automatic turn.
 
-| Variable | Preference | Default | Effect |
-|---|---|---|---|
-| `CACO_AUTO_TURNS_PER_HOUR` | `autoTurnsPerHour` | `20` | Automatic turns per session per rolling hour |
-| `CACO_AUTO_TURNS_INSTANCE_PER_HOUR` | `autoTurnsInstancePerHour` | `120` | Automatic turns across all sessions per rolling hour |
-| `CACO_COST_BREAKER_CREDITS_PER_HOUR` | `costBreakerCreditsPerHour` | `5000` | Hourly cost breaker limit in credits |
-| `CACO_COST_BREAKER_CREDITS_PER_DAY` | `costBreakerCreditsPerDay` | `30000` | Daily cost breaker limit in credits |
+| Variable | Default | Effect |
+|---|---|---|
+| `CACO_AUTO_TURNS_PER_HOUR` | `20` | Automatic turns per session per rolling hour |
+| `CACO_AUTO_TURNS_INSTANCE_PER_HOUR` | `120` | Automatic turns across all sessions per rolling hour |
+| `CACO_COST_BREAKER_CREDITS_PER_HOUR` | `5000` | Hourly cost breaker limit in credits |
+| `CACO_COST_BREAKER_CREDITS_PER_DAY` | `30000` | Daily cost breaker limit in credits |
 
-`0` disables a limit. Preferences are read from
-`~/.copilot/web-preferences.json` at startup and win over the variables; they
-are not settable through `POST /api/preferences`, so a session cannot raise its
-own limits. Budget timestamps, herd pauses and the breaker ledger and latch
+`0` disables a limit. Budget timestamps, herd pauses and the breaker ledger and latch
 persist under `~/.caco/`, so a restart is not a fresh allowance.
 
 ### Copilot-CLI Configuration

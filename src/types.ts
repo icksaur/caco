@@ -24,12 +24,6 @@ export interface UserPreferences {
   commsGuard?: 'unattended' | 'always' | 'off';
   /** Replaces the default guarded tool-name patterns when set and non-empty. */
   commsGuardPatterns?: string[];
-  /** Runaway-safety limits (spec-runaway-safety); 0 disables, absent uses the
-   *  CACO_* env var or the default. */
-  autoTurnsPerHour?: number;
-  autoTurnsInstancePerHour?: number;
-  costBreakerCreditsPerHour?: number;
-  costBreakerCreditsPerDay?: number;
 }
 
 export interface SessionCacheEntry {

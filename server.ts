@@ -402,7 +402,7 @@ async function start(): Promise<void> {
   // Runaway safety (spec-runaway-safety): restore the automatic-turn budget and
   // the cost breaker ledger and latch before any boot producer (restart resume,
   // herd boot scan, wakes) can dispatch.
-  setSafetyLimitsProvider(() => resolveSafetyLimits(sessionState.preferences));
+  setSafetyLimitsProvider(() => resolveSafetyLimits());
   setSafetyNoticeDeps({
     getMeta: id => getSessionMeta(id),
     updateMeta: (id, mutate) => updateSessionMeta(id, mutate, { createIfMissing: false }),

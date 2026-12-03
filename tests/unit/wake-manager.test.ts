@@ -208,6 +208,22 @@ describe('wake loop', () => {
     expect(t.post).not.toHaveBeenCalled();
   });
 
+  it('a 409 SESSION_IN_USE on the final occurrence expires the wake; later slots never fire', async () => {
+    t.metas.get('a')!.lastUsedAt = new Date(t.now() - 8 * D).toISOString();
+    t.advance(H);
+    t.post.mockResolvedValueOnce({ status: 409, code: 'SESSION_IN_USE' } as never);
+    await t.mgr.tick();
+    expect(t.post).toHaveBeenCalledTimes(1);
+    expect(t.post.mock.calls[0][1]).toMatch(/final/i);
+    expect(t.wake('a')).toMatchObject({ lastResult: 'skipped', pausedReason: 'expired' });
+    expect(t.wake('a')!.finalWakeAt).toBeDefined();
+    expect(t.markUnobserved).toHaveBeenCalledWith('a');
+
+    t.advance(2 * H);
+    await t.mgr.tick();
+    expect(t.post).toHaveBeenCalledTimes(1);
+  });
+
   it('settles at the real end of the turn, keyed by session (A9, A10)', async () => {
     t.advance(H);
     await t.mgr.tick();

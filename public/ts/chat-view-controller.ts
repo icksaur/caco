@@ -26,7 +26,7 @@ import { adHocBar } from './adhoc-bar.js';
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { regions } from './dom-regions.js';
 import { perfFlight } from './perf.js';
-import { deleteDraft } from './chat-draft-api.js';
+import { deleteDraft, putDraft } from './chat-draft-api.js';
 import type { EventVersion } from './transcript-cache.js';
 import type { ChatFormController } from './chat-form-controller.js';
 
@@ -531,20 +531,22 @@ class ChatViewController {
    * Restore a prompt refused because the session is open in another app
    * (spec-session-in-use). `raw` is the input as typed. An empty input, or one
    * still holding the sent text, gets `raw` back; a newer draft is kept and the
-   * original appended below it after a blank line.
+   * original appended below it after a blank line. Only a composer bound to
+   * this session gets it; otherwise it is merged into that session's draft
+   * cache and persisted, so a navigation or reload cannot misplace or lose it.
    */
   restoreInUsePrompt(sessionId: string, raw: string, sent: string): void {
     const merge = (current: string): string =>
       !current.trim() || current.trim() === sent.trim() ? raw : `${current}\n\n${raw}`;
-    if (sessionId === getActiveSessionId()) {
-      const ta = this.getActiveForm()?.textarea;
-      if (ta) {
-        ta.value = merge(ta.value);
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-        return;
-      }
+    const form = this.getActiveForm();
+    if (form?.binding?.sessionId === sessionId && form.textarea) {
+      form.textarea.value = merge(form.textarea.value);
+      form.textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
     }
-    this.sessionDrafts.set(sessionId, merge(this.sessionDrafts.get(sessionId) ?? ''));
+    const merged = merge(this.sessionDrafts.get(sessionId) ?? '');
+    this.sessionDrafts.set(sessionId, merged);
+    void putDraft(sessionId, merged);
   }
 
   restoreNewChatPrompt(prompt: string): void {

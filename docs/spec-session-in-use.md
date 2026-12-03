@@ -100,9 +100,15 @@ takes over.
 missing-journal branch that recreates the session with the same id, and recoverable
 resume errors that rewrite or repair the journal. Same-id recreation is allowed only
 for a session positively identified as Caco-owned (Caco meta exists and
-`originClient` is unset and `workspace.clientName` is `sdk` or absent). Journal repair
-runs only after the session is admitted; for an unadmitted or foreign session a
-repairable error is surfaced, not repaired.
+`originClient` is unset and `workspace.clientName` is `sdk` or absent), and only when
+a runtime lock check proves it free: the session folder lists, and no running process
+other than Caco or its runtime holds an `inuse.<pid>.lock` (a folder that cannot be
+listed is a retryable error, a live foreign lock a refusal). The recreated handle then
+goes through the same snapshot admission as a resume before it is published. Journal
+repair for a failed resume (which has no verdict) runs only for a Caco-owned session,
+under the maintenance claim, after a fresh runtime lock check right before the write;
+a failed lock lookup, a live foreign lock or a held claim surfaces the repairable error
+instead.
 
 ### Refusal: release and keep the session unattached
 
@@ -110,8 +116,10 @@ When in use elsewhere and the intent may not take over:
 
 1. Caco releases its claim: `rpc.sessions.releaseLock({ sessionId })`, then
    `session.disconnect()`, both awaited. If either fails, the session is still not
-   published and is marked `heldElsewhere`, so no other path re-attaches it until the
-   user acts; the error is logged.
+   published and is marked `heldElsewhere` with the handle and what is left to clean
+   up; the error is logged. Every later attach retries that cleanup first. Once it
+   succeeds the mark is cleared and the attach is checked as usual; until then only a
+   human send with a valid token re-attaches it.
 2. The handle is never published to `activeSessions`. Concurrent callers waiting on
    the same resume lock get the same refusal.
 3. `_doResume` throws `SessionInUseError { client?: string }`.
@@ -139,7 +147,9 @@ How each caller surfaces it:
 
 The client keeps the `takeoverToken` for that session, in memory in that tab, and sends
 it with the next human send to that session (`takeover: <token>` in the body). The
-server consumes it atomically at admission; a missing, expired, reused or wrong-session
+server validates and reserves it under the session's resume lock, before the SDK is
+touched, and consumes it only at admission (an attach that turns out free, or fails,
+returns it unused); a missing, expired, reused or wrong-session
 token is ignored and the send is checked as usual. Automation can never mint or present
 a token. So the UX is still "send again", but only the tab that saw the warning can take
 over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` and clears
@@ -149,7 +159,8 @@ over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` an
 
 - Wakes: `SESSION_IN_USE` skips this occurrence. The wake advances to its next slot with
   `lastResult: 'skipped'` and reason "open in another app". It is not a failure and does
-  not retry the same slot (unlike `SESSION_BUSY`).
+  not retry the same slot (unlike `SESSION_BUSY`). A skipped final occurrence expires
+  the wake (`pausedReason: 'expired'`) as a fired final wake would.
 - Herd notifications to a session held elsewhere are dropped with a log line.
 - Peer delegation returns the 409 body (`error`, `code`, `client`) to the caller.
 
@@ -165,7 +176,10 @@ over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` an
 - Prompt restore: the raw draft (before trimming) is captured per request at send
   time. On `SESSION_IN_USE` it is restored to that session's input if the input is
   empty or still holds the sent text; if the user has typed something newer, the newer
-  draft is kept and the original is appended below it after a blank line. Busy is
+  draft is kept and the original is appended below it after a blank line. Only a
+  composer bound to that session is written; otherwise the text is merged into that
+  session's draft cache and saved as its persisted draft, so navigation or a reload
+  does not misplace or lose it. Busy is
   cleared and the form re-enabled as on any failed POST.
 - A toast may accompany the notice, never replace it.
 
@@ -215,7 +229,9 @@ So:
 - Recording before attach: `_doResume` also runs the first-sighting step (record
   `originClient` from `workspace.yaml`) before calling `resumeSession`, so a session
   that appears between scans is recorded before a Caco resume can rewrite
-  `client_name`. Filing into `VS Code` happens only in the discovery scan.
+  `client_name`. Filing into `VS Code` happens only in the discovery scan. If that
+  write fails for a foreign workspace, the attach stops with a retryable error rather
+  than resume and risk losing the origin.
 
 ### Foreign sessions are never auto-archived
 
@@ -223,14 +239,17 @@ Today the auto-archive reaper (`src/session-archive-reaper.ts`) skips sessions w
 Caco meta, which is what has kept foreign sessions safe. The first-sighting write
 creates meta for them, so the reaper must exclude foreign sessions explicitly: any
 session whose meta has `originClient` is never auto-parked, never reaped, and is
-skipped in the staged-session recheck under the maintenance claim. A user may still
+skipped in the staged-session recheck under the maintenance claim. Auto-park and that
+recheck also refuse a session whose `workspace.yaml` currently names a client other
+than `sdk`, covering one whose `originClient` write has not landed. A user may still
 archive one by hand.
 
 ### Transfer
 
-Session export and import (`src/routes/sessions.ts`) copy the SDK directory. They
-exclude `inuse.*` files on both sides (including legacy archives), so a lock never
-travels to another machine.
+Session export and import (`src/routes/sessions.ts`) and archive files
+(`.caco-session.tar.gz`, manual and automatic, via `exportToFile`) copy the SDK
+directory through one filtered copy. They exclude `inuse.*` files on both sides
+(including legacy archives), so a lock never travels to another machine.
 
 ## Invariants
 

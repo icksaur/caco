@@ -3,6 +3,10 @@
  * first-sighting scan (A9, A12).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { spawnSync } from 'child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 
 const sdk = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeSdk());
 const storage = await vi.hoisted(async () => (await import('../helpers/session-manager-fakes.js')).fakeStorage());
@@ -30,7 +34,7 @@ vi.mock('../../src/provider-registry.js', async () => (await import('../helpers/
 vi.mock('../../src/quota-poller.js', async () => (await import('../helpers/session-manager-fakes.js')).fakeQuotaPoller());
 
 const { SessionManager } = await import('../../src/session-manager.js');
-const { SessionInUseError } = await import('../../src/session-in-use.js');
+const { SessionInUseError, mintTakeoverToken, isTakeoverTokenValid, consumeTakeoverToken, clearTakeoverTokens } = await import('../../src/session-in-use.js');
 import type { ResumeConfig } from '../../src/types.js';
 
 type Internals = {
@@ -62,6 +66,8 @@ beforeEach(() => {
   store.readSessionHeadResult.mockReturnValue({ ok: true, value: { start: null, hasMore: false } });
   store.listSessionIds.mockReturnValue([]);
   sdk.fakeClient.rpc.sessions.releaseLock.mockResolvedValue({});
+  store.listSessionLockPids.mockReturnValue([]);
+  clearTakeoverTokens();
 });
 
 describe('A1: refusal releases, never publishes, throws SessionInUseError', () => {
@@ -86,11 +92,11 @@ describe('A1: refusal releases, never publishes, throws SessionInUseError', () =
   it('a send with a valid token publishes the handle and consumes the token', async () => {
     const { manager, internals, id } = setup();
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
-    const takeover = vi.fn(() => true);
+    const takeover = mintTakeoverToken(id);
 
     await manager.resume(id, cfg({ intent: 'send', takeover }));
 
-    expect(takeover).toHaveBeenCalledTimes(1);
+    expect(isTakeoverTokenValid(id, takeover)).toBe(false);
     expect(internals.activeSessions.has(id)).toBe(true);
     expect(sdk.fakeClient.rpc.sessions.releaseLock).not.toHaveBeenCalled();
   });
@@ -99,35 +105,94 @@ describe('A1: refusal releases, never publishes, throws SessionInUseError', () =
     const { manager, internals, id } = setup();
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
 
-    await expect(manager.resume(id, cfg({ intent: 'send', takeover: () => false }))).rejects.toBeInstanceOf(SessionInUseError);
+    await expect(manager.resume(id, cfg({ intent: 'send', takeover: 'not-a-token' }))).rejects.toBeInstanceOf(SessionInUseError);
     expect(internals.activeSessions.has(id)).toBe(false);
+  });
+
+  it('a token is not consumed when the session turns out free', async () => {
+    const { manager, internals, id } = setup();
+    sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(false) as never);
+    const takeover = mintTakeoverToken(id);
+
+    await manager.resume(id, cfg({ intent: 'send', takeover }));
+    expect(internals.activeSessions.has(id)).toBe(true);
+    expect(isTakeoverTokenValid(id, takeover)).toBe(true);
   });
 
   it('automation never consults a token', async () => {
     const { manager, id } = setup();
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
-    const takeover = vi.fn(() => true);
+    const takeover = mintTakeoverToken(id);
 
     await expect(manager.resume(id, cfg({ intent: 'automation', takeover }))).rejects.toBeInstanceOf(SessionInUseError);
-    expect(takeover).not.toHaveBeenCalled();
+    expect(isTakeoverTokenValid(id, takeover)).toBe(true);
   });
 
-  it('a release failure marks heldElsewhere; later attaches are refused without resuming until a take-over', async () => {
+  it('a release failure marks heldElsewhere; later attaches retry the cleanup and are refused without resuming until a take-over', async () => {
     const { manager, internals, id } = setup();
-    sdk.fakeClient.rpc.sessions.releaseLock.mockRejectedValueOnce(new Error('nope'));
+    sdk.fakeClient.rpc.sessions.releaseLock.mockRejectedValue(new Error('nope'));
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
 
     await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toBeInstanceOf(SessionInUseError);
     expect(manager.isHeldElsewhere(id)).toBe(true);
 
     sdk.fakeClient.resumeSession.mockClear();
+    sdk.fakeClient.rpc.sessions.releaseLock.mockClear();
     await expect(manager.resume(id, cfg({ intent: 'automation' }))).rejects.toBeInstanceOf(SessionInUseError);
+    expect(sdk.fakeClient.rpc.sessions.releaseLock).toHaveBeenCalledWith({ sessionId: id });
     expect(sdk.fakeClient.resumeSession).not.toHaveBeenCalled();
 
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
-    await manager.resume(id, cfg({ intent: 'send', takeover: () => true }));
+    await manager.resume(id, cfg({ intent: 'send', takeover: mintTakeoverToken(id) }));
     expect(internals.activeSessions.has(id)).toBe(true);
     expect(manager.isHeldElsewhere(id)).toBe(false);
+  });
+
+  it('a retried cleanup that succeeds clears heldElsewhere and the snapshot decides again', async () => {
+    const { manager, internals, id } = setup();
+    sdk.fakeClient.rpc.sessions.releaseLock.mockRejectedValueOnce(new Error('nope'));
+    sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
+    await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toBeInstanceOf(SessionInUseError);
+    expect(manager.isHeldElsewhere(id)).toBe(true);
+
+    sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(false) as never);
+    await manager.resume(id, cfg({ intent: 'automation' }));
+    expect(manager.isHeldElsewhere(id)).toBe(false);
+    expect(internals.activeSessions.has(id)).toBe(true);
+  });
+
+  describe('tokens that are not valid never trigger a resume of a heldElsewhere session', () => {
+    async function heldSession() {
+      const { manager, id } = setup();
+      sdk.fakeClient.rpc.sessions.releaseLock.mockRejectedValue(new Error('nope'));
+      sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(true) as never);
+      await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toBeInstanceOf(SessionInUseError);
+      sdk.fakeClient.resumeSession.mockClear();
+      return { manager, id };
+    }
+
+    it('expired', async () => {
+      const { manager, id } = await heldSession();
+      const takeover = mintTakeoverToken(id, Date.now() - 3 * 60_000);
+      await expect(manager.resume(id, cfg({ intent: 'send', takeover }))).rejects.toBeInstanceOf(SessionInUseError);
+      expect(sdk.fakeClient.resumeSession).not.toHaveBeenCalled();
+    });
+
+    it('reused', async () => {
+      const { manager, id } = await heldSession();
+      const takeover = mintTakeoverToken(id);
+      expect(consumeTakeoverToken(id, takeover)).toBe(true);
+      await expect(manager.resume(id, cfg({ intent: 'send', takeover }))).rejects.toBeInstanceOf(SessionInUseError);
+      expect(sdk.fakeClient.resumeSession).not.toHaveBeenCalled();
+    });
+
+    it('bound to another session', async () => {
+      const { manager, id } = await heldSession();
+      const takeover = mintTakeoverToken('other-session');
+      await expect(manager.resume(id, cfg({ intent: 'send', takeover }))).rejects.toBeInstanceOf(SessionInUseError);
+      expect(sdk.fakeClient.resumeSession).not.toHaveBeenCalled();
+      expect(isTakeoverTokenValid('other-session', takeover)).toBe(true);
+    });
   });
 
   it('a session Caco already holds is never checked (I5)', async () => {
@@ -162,7 +227,7 @@ describe('A2/A10: concurrency and per-request admission', () => {
   it('a token send queued behind a refused view runs its own attach and consumes its token', async () => {
     const { manager, internals, id } = setup();
     sdk.fakeClient.resumeSession.mockResolvedValue(fakeSession(true) as never);
-    const takeover = vi.fn(() => true);
+    const takeover = mintTakeoverToken(id);
 
     const view = manager.resume(id, cfg({ intent: 'view' }));
     const send = manager.resume(id, cfg({ intent: 'send', takeover }));
@@ -170,7 +235,7 @@ describe('A2/A10: concurrency and per-request admission', () => {
     await expect(view).rejects.toBeInstanceOf(SessionInUseError);
     await send;
     expect(sdk.fakeClient.resumeSession).toHaveBeenCalledTimes(2);
-    expect(takeover).toHaveBeenCalledTimes(1);
+    expect(isTakeoverTokenValid(id, takeover)).toBe(false);
     expect(internals.activeSessions.has(id)).toBe(true);
   });
 
@@ -178,7 +243,7 @@ describe('A2/A10: concurrency and per-request admission', () => {
     const { manager, internals, id } = setup();
     sdk.fakeClient.resumeSession.mockResolvedValue(fakeSession(true) as never);
 
-    const send = manager.resume(id, cfg({ intent: 'send', takeover: () => true }));
+    const send = manager.resume(id, cfg({ intent: 'send', takeover: mintTakeoverToken(id) }));
     const view = manager.resume(id, cfg({ intent: 'view' }));
 
     await Promise.all([send, view]);
@@ -198,13 +263,15 @@ describe('A2/A10: concurrency and per-request admission', () => {
     const session = fakeSession('throw');
     sdk.fakeClient.resumeSession.mockResolvedValueOnce(session as never);
 
-    const err = await manager.resume(id, cfg({ intent: 'send', takeover: () => true })).catch(e => e);
+    const takeover = mintTakeoverToken(id);
+    const err = await manager.resume(id, cfg({ intent: 'send', takeover })).catch(e => e);
 
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(SessionInUseError);
     expect(String(err.message)).toMatch(/Try again/);
     expect(session.disconnect).toHaveBeenCalled();
     expect(internals.activeSessions.has(id)).toBe(false);
+    expect(isTakeoverTokenValid(id, takeover)).toBe(true);
   });
 
   it('a snapshot without the field admits and logs once per session', async () => {
@@ -285,6 +352,139 @@ describe('A2/A10: concurrency and per-request admission', () => {
 
     await manager.resume(id, cfg());
     expect(storage.meta.get(id)?.folder).toBeUndefined();
+  });
+
+  it('a failed origin write for a foreign workspace stops the resume with a retryable error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { manager, internals, id } = setup();
+      storage.meta.set(id, { name: '' });
+      store.readSessionWorkspace.mockReturnValue({ clientName: 'vscode-agent-host' } as never);
+      storage.updateSessionMeta.mockReturnValueOnce(false as never);
+
+      await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toThrow(/Try again/);
+      expect(sdk.fakeClient.resumeSession).not.toHaveBeenCalled();
+      expect(internals.activeSessions.has(id)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('never-messaged recreate: runtime lock check and admission', () => {
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid!;
+
+  function neverMessaged() {
+    const s = setup();
+    store.readSessionHeadResult.mockReturnValue({ ok: false, kind: 'missing' } as never);
+    storage.meta.set(s.id, { name: '' });
+    store.readSessionWorkspace.mockReturnValue({ clientName: 'sdk' } as never);
+    return s;
+  }
+
+  it('is refused when another running process holds a runtime lock', async () => {
+    const { manager, internals, id } = neverMessaged();
+    store.listSessionLockPids.mockReturnValue([process.ppid]);
+    await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toBeInstanceOf(SessionInUseError);
+    expect(sdk.fakeClient.createSession).not.toHaveBeenCalled();
+    expect(internals.activeSessions.has(id)).toBe(false);
+  });
+
+  it('is refused with a retryable error when the locks cannot be listed', async () => {
+    const { manager, id } = neverMessaged();
+    store.listSessionLockPids.mockReturnValue(null);
+    const err = await manager.resume(id, cfg()).catch(e => e);
+    expect(err).not.toBeInstanceOf(SessionInUseError);
+    expect(String(err.message)).toMatch(/Try again/);
+    expect(sdk.fakeClient.createSession).not.toHaveBeenCalled();
+  });
+
+  it("ignores a stale lock from a dead process and Caco's own pid", async () => {
+    const { manager, internals, id } = neverMessaged();
+    store.listSessionLockPids.mockReturnValue([deadPid, process.pid]);
+    sdk.fakeClient.createSession.mockResolvedValueOnce({ ...fakeSession(false), sessionId: id } as never);
+    await manager.resume(id, cfg());
+    expect(sdk.fakeClient.createSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: id }));
+    expect(internals.activeSessions.has(id)).toBe(true);
+  });
+
+  it('runs the created handle through admission before publishing it', async () => {
+    const { manager, internals, id } = neverMessaged();
+    const created = { ...fakeSession(true), sessionId: id };
+    sdk.fakeClient.createSession.mockResolvedValueOnce(created as never);
+
+    await expect(manager.resume(id, cfg({ intent: 'view' }))).rejects.toBeInstanceOf(SessionInUseError);
+    expect(sdk.fakeClient.rpc.sessions.releaseLock).toHaveBeenCalledWith({ sessionId: id });
+    expect(created.disconnect).toHaveBeenCalled();
+    expect(internals.activeSessions.has(id)).toBe(false);
+  });
+});
+
+describe('journal repair needs a verified claim', () => {
+  function cacoOwnedBadJournal(thenResolves = false) {
+    const s = setup();
+    storage.meta.set(s.id, { name: '' });
+    sdk.fakeClient.resumeSession.mockRejectedValueOnce(new Error('bad event at line 3'));
+    if (thenResolves) sdk.fakeClient.resumeSession.mockResolvedValueOnce(fakeSession(false) as never);
+    return s;
+  }
+
+  it('does not repair when the lock listing fails', async () => {
+    const { manager, id } = cacoOwnedBadJournal();
+    store.listSessionLockPids.mockReturnValue(null);
+    await expect(manager.resume(id, cfg())).rejects.toThrow(/line 3/);
+    expect(repair.repairSessionEvents).not.toHaveBeenCalled();
+  });
+
+  it('does not repair when another running process holds a lock', async () => {
+    const { manager, id } = cacoOwnedBadJournal();
+    store.listSessionLockPids.mockReturnValue([process.ppid]);
+    await expect(manager.resume(id, cfg())).rejects.toThrow(/line 3/);
+    expect(repair.repairSessionEvents).not.toHaveBeenCalled();
+  });
+
+  it('repairs under the maintenance claim, after a fresh lock check', async () => {
+    const { manager, internals, id } = cacoOwnedBadJournal(true);
+    const rotating = (internals as unknown as { rotatingSessions: Map<string, unknown> }).rotatingSessions;
+    repair.repairSessionEvents.mockImplementationOnce(() => {
+      expect(rotating.has(id)).toBe(true);
+      expect(store.listSessionLockPids).toHaveBeenCalledWith(id);
+      return 'repaired line 3';
+    });
+    await manager.resume(id, cfg());
+    expect(repair.repairSessionEvents).toHaveBeenCalled();
+    expect(rotating.has(id)).toBe(false);
+  });
+});
+
+describe('archive files never carry a runtime lock', () => {
+  it('exportToFile omits inuse.* from the archive', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'caco-inuse-archive-'));
+    try {
+      const id = 'arch-1';
+      const sdkBase = join(root, 'sdk');
+      const cacoBase = join(root, 'caco');
+      mkdirSync(join(sdkBase, id, 'files'), { recursive: true });
+      mkdirSync(join(cacoBase, id), { recursive: true });
+      writeFileSync(join(sdkBase, id, 'events.jsonl'), '{}');
+      writeFileSync(join(sdkBase, id, 'inuse.1234.lock'), '');
+      writeFileSync(join(sdkBase, id, 'files', 'inuse.5.lock'), '');
+      writeFileSync(join(cacoBase, id, 'meta.json'), '{}');
+
+      const out = join(root, `${id}.caco-session.tar.gz`);
+      await new SessionManager().exportToFile(id, out, { sdkBase, cacoBase });
+
+      const extracted = join(root, 'x');
+      mkdirSync(extracted);
+      const tar = await import('tar');
+      await tar.x({ file: out, cwd: extracted });
+      expect(existsSync(join(extracted, 'sdk', id, 'events.jsonl'))).toBe(true);
+      expect(existsSync(join(extracted, 'caco', id, 'meta.json'))).toBe(true);
+      expect(existsSync(join(extracted, 'sdk', id, 'inuse.1234.lock'))).toBe(false);
+      expect(existsSync(join(extracted, 'sdk', id, 'files', 'inuse.5.lock'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

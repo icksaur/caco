@@ -342,11 +342,18 @@ vi.mock('../../src/session-meta-store.js', async () => {
   };
 });
 
+vi.mock('../../src/sdk-session-store.js', async () => {
+  const actual = await vi.importActual<typeof import('../../src/sdk-session-store.js')>('../../src/sdk-session-store.js');
+  return { ...actual, readSessionWorkspace: vi.fn(() => null) };
+});
+
 import { sessionManager } from '../../src/session-manager.js';
 import { updateSessionMeta } from '../../src/session-meta-store.js';
+import { readSessionWorkspace } from '../../src/sdk-session-store.js';
 
 const mockedIsUnderMaintenance = sessionManager.isUnderMaintenance as unknown as ReturnType<typeof vi.fn>;
 const mockedUpdateSessionMeta = updateSessionMeta as unknown as ReturnType<typeof vi.fn>;
+const mockedReadSessionWorkspace = readSessionWorkspace as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   mockedIsUnderMaintenance.mockReset();
@@ -464,6 +471,25 @@ describe('foreign sessions are never auto-archived (A11)', () => {
     });
     expect(parkForAutoPark('sess-1', NOW)).toBe('stale');
     expect(captured).toEqual({ name: 'x', originClient: 'github/cli' });
+  });
+
+  it("the park helper's write-time recheck refuses a session whose workspace.yaml names another app, even without originClient", () => {
+    let captured: SessionMeta | null = null;
+    mockedReadSessionWorkspace.mockReturnValue({ clientName: 'vscode-agent-host' });
+    mockedUpdateSessionMeta.mockImplementation((_id: string, cb: (m: SessionMeta) => void) => {
+      const m: SessionMeta = { name: 'x' };
+      cb(m);
+      captured = m;
+      return true;
+    });
+    try {
+      expect(parkForAutoPark('sess-1', NOW)).toBe('stale');
+      expect(captured).toEqual({ name: 'x' });
+      mockedReadSessionWorkspace.mockReturnValue({ clientName: 'sdk' });
+      expect(parkForAutoPark('sess-1', NOW)).toBe('ok');
+    } finally {
+      mockedReadSessionWorkspace.mockReturnValue(null);
+    }
   });
 
   it('a staged foreign session is never eligible, so the staged recheck under the claim refuses it', () => {

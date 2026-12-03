@@ -78,6 +78,7 @@ export const fakeSdkSessionStore = () => ({
   readSessionHeadResult: vi.fn(() => ({ ok: true, value: { start: null, hasMore: false } })),
   parseSessionModel: vi.fn(() => null),
   listSessionIds: vi.fn(() => []),
+  listSessionLockPids: vi.fn((): number[] | null => []),
   STATE_DIR: '/tmp/nonexistent-state',
 });
 

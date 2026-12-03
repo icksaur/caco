@@ -287,6 +287,8 @@ export function createWakeManager(deps: WakeManagerDeps) {
     if (status === 409 && code === 'SESSION_IN_USE') {
       // Open in another app (spec-session-in-use): skip this occurrence. The
       // slot advances (unlike a busy defer) and nothing counts as a failure.
+      // A skipped final occurrence still expires the wake, as a fired one would.
+      let expired = false;
       write(id, cur => {
         if (!cur || cur.lastResult !== 'running') return cur;
         const advanced = cur.nextWakeAt;
@@ -295,9 +297,18 @@ export function createWakeManager(deps: WakeManagerDeps) {
         next.nextWakeAt = advanced;
         next.lastResult = 'skipped';
         next.lastError = 'open in another app';
+        if (final) {
+          next.finalWakeAt = iso(now);
+          if (!next.pausedReason) next.pausedReason = 'expired';
+          expired = next.pausedReason === 'expired';
+        }
         return next;
       });
       log(`skipped ${id.slice(0, 8)}: open in another app`);
+      if (expired) {
+        log(`paused ${id.slice(0, 8)} (expired)`);
+        deps.markUnobserved(id);
+      }
       return false;
     }
     if (status === 409) {

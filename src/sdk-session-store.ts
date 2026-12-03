@@ -454,6 +454,21 @@ export function listSessionIds(): string[] {
   }
 }
 
+/** Pids named by a session's runtime locks (`inuse.<pid>.lock`), or null when
+ *  the session folder cannot be listed (spec-session-in-use). */
+export function listSessionLockPids(sessionId: string): number[] | null {
+  try {
+    const pids: number[] = [];
+    for (const name of readdirSync(join(STATE_DIR, sessionId))) {
+      const m = /^inuse\.(\d+)\.lock$/i.exec(name);
+      if (m) pids.push(Number(m[1]));
+    }
+    return pids;
+  } catch {
+    return null;
+  }
+}
+
 export interface SearchMatch {
   snippet: string;
   matchStart: number;

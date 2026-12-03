@@ -127,6 +127,7 @@ import { updateMenuIndicators } from '../../public/ts/session-panel.js';
 import { notifySessionChange } from '../../public/ts/applet-runtime.js';
 import { adHocBar } from '../../public/ts/adhoc-bar.js';
 import { pinToLatest } from '../../public/ts/chat-scroll.js';
+import { putDraft } from '../../public/ts/chat-draft-api.js';
 
 describe('ChatViewController', () => {
   let cvc: ChatViewController;
@@ -413,8 +414,8 @@ describe('ChatViewController', () => {
   // spec-session-in-use A4/A13
   describe('sessions open in another app', () => {
     const textarea = (value: string) => ({ value, dispatchEvent: vi.fn() });
-    const withForm = (ta: ReturnType<typeof textarea>) => {
-      (cvc as unknown as { activeForm: unknown }).activeForm = { textarea: ta };
+    const withForm = (ta: ReturnType<typeof textarea>, boundTo: string | null = 's1') => {
+      (cvc as unknown as { activeForm: unknown }).activeForm = { textarea: ta, binding: { sessionId: boundTo, key: boundTo ?? '__newchat__' } };
     };
 
     it('activateSession shows the heldElsewhere notice after history loads', async () => {
@@ -456,11 +457,33 @@ describe('ChatViewController', () => {
       expect(ta.value).toBe('newer thought\n\noriginal');
     });
 
-    it('restores into the draft cache for a session not on screen', () => {
+    it('restores into the draft cache for a session not on screen, and persists it', () => {
       vi.mocked(getActiveSessionId).mockReturnValue('other');
       cvc.setDraftCache('s1', 'draft there');
       cvc.restoreInUsePrompt('s1', 'original', 'original');
       expect(cvc.getDraftCache('s1')).toBe('draft there\n\noriginal');
+      expect(putDraft).toHaveBeenCalledWith('s1', 'draft there\n\noriginal');
+    });
+
+    it('never writes into a composer bound to another session mid-navigation; persists to the refused session instead', () => {
+      // The app already reports s1 active, but the composer is still bound to s2.
+      vi.mocked(getActiveSessionId).mockReturnValue('s1');
+      const ta = textarea('s2 draft');
+      withForm(ta, 's2');
+      cvc.restoreInUsePrompt('s1', 'original', 'original');
+      expect(ta.value).toBe('s2 draft');
+      expect(ta.dispatchEvent).not.toHaveBeenCalled();
+      expect(cvc.getDraftCache('s1')).toBe('original');
+      expect(putDraft).toHaveBeenCalledWith('s1', 'original');
+    });
+
+    it('restores into the composer bound to the refused session even if the active id has moved on', () => {
+      vi.mocked(getActiveSessionId).mockReturnValue('s2');
+      const ta = textarea('');
+      withForm(ta, 's1');
+      cvc.restoreInUsePrompt('s1', 'original', 'original');
+      expect(ta.value).toBe('original');
+      expect(putDraft).not.toHaveBeenCalled();
     });
   });
 

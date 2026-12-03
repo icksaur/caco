@@ -45,7 +45,7 @@ vi.mock('../../src/model-billing.js', () => ({ modelCostSummary: vi.fn(() => ({}
 vi.mock('../../src/herd-runtime.js', () => ({ onSessionIdle: vi.fn() }));
 vi.mock('../../src/session-history.js', () => ({ getLastAssistantMessage: vi.fn(async () => '') }));
 
-const { SessionInUseError, clearTakeoverTokens } = await import('../../src/session-in-use.js');
+const { SessionInUseError, clearTakeoverTokens, consumeTakeoverToken } = await import('../../src/session-in-use.js');
 
 let server: Server;
 let base: string;
@@ -77,7 +77,7 @@ const post = (id: string, body: unknown) => fetch(`${base}/sessions/${id}/messag
 function heldResume() {
   m.sessionManager.resume.mockImplementation(async (_id: string, cfg: unknown) => {
     const c = cfg as ResumeConfig;
-    if (c.intent === 'send' && c.takeover?.()) { m.state.active = true; return {}; }
+    if (c.intent === 'send' && consumeTakeoverToken(_id, c.takeover)) { m.state.active = true; return {}; }
     throw new SessionInUseError('vscode-agent-host');
   });
 }

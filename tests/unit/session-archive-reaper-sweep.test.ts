@@ -10,12 +10,14 @@ const herd = vi.hoisted(() => ({ isHerdParent: vi.fn((_id: string) => false) }))
 const store = vi.hoisted(() => ({
   listSessionIds: vi.fn((): string[] => []),
   getSessionMeta: vi.fn((_id: string): Record<string, unknown> | undefined => undefined),
+  readSessionWorkspace: vi.fn((_id: string): { clientName?: string } | null => null),
 }));
 
 vi.mock('../../src/session-manager.js', () => ({ sessionManager: sm }));
 vi.mock('../../src/herd.js', () => ({ isHerdParent: herd.isHerdParent }));
 vi.mock('../../src/sdk-session-store.js', () => ({
   listSessionIds: store.listSessionIds,
+  readSessionWorkspace: store.readSessionWorkspace,
   // Auto-park's creationMs fallback (spec-auto-park-idle-root) calls this;
   // the existing sweep fixtures always provide autoArchiveTaggedAt so no
   // candidate ever falls through to it, but the mock has to be present.
@@ -39,9 +41,27 @@ beforeEach(() => {
   sm.isResuming.mockReturnValue(false);
   herd.isHerdParent.mockReturnValue(false);
   sm.reapArchive.mockResolvedValue('archived');
+  store.readSessionWorkspace.mockReturnValue(null);
 });
 
 describe('sweepAutoArchive wiring', () => {
+  // spec-session-in-use: the under-claim recheck reads workspace.yaml, not only originClient.
+  it('the under-claim recheck refuses a staged session whose workspace.yaml names another app', async () => {
+    store.listSessionIds.mockReturnValue(['vs']);
+    store.getSessionMeta.mockReturnValue({ folder: 'auto-archive', autoArchiveTaggedAt: AGED });
+    let recheck: (() => boolean) | undefined;
+    sm.reapArchive.mockImplementation(async (_id: string, r: () => boolean) => { recheck = r; return 'skipped'; });
+
+    await sweepAutoArchive();
+    expect(recheck?.()).toBe(true);
+
+    store.readSessionWorkspace.mockReturnValue({ clientName: 'vscode-agent-host' });
+    expect(recheck?.()).toBe(false);
+    sm.reapArchive.mockClear();
+    await sweepAutoArchive();
+    expect(sm.reapArchive).not.toHaveBeenCalled();
+  });
+
   it('archives exactly the eligible parked sessions and skips the rest', async () => {
     store.listSessionIds.mockReturnValue(['aged', 'fresh', 'elsewhere', 'busy']);
     store.getSessionMeta.mockImplementation((id: string) => {

@@ -16,7 +16,7 @@ import { tmpdir } from 'os';
 import { sessionManager } from '../session-manager.js';
 import { setAutoContinuePrefProvider } from '../session-manager.js';
 import { sessionState } from '../session-state.js';
-import { SessionInUseError, consumeTakeoverToken, mintTakeoverToken } from '../session-in-use.js';
+import { SessionInUseError, mintTakeoverToken } from '../session-in-use.js';
 import { setAppletUserState, setAppletNavigation, type NavigationContext } from '../applet-state.js';
 import { parseImageDataUrl } from '../image-utils.js';
 import { broadcastEvent, broadcastGlobalEvent, type SessionEvent } from './websocket.js';
@@ -407,7 +407,7 @@ router.post('/sessions/:sessionId/messages', async (req: Request, res: Response)
       await sessionManager.resume(sessionId, {
         ...sessionState.getSessionConfig(),
         intent: source ? 'automation' : 'send',
-        ...(!source && typeof takeover === 'string' && { takeover: () => consumeTakeoverToken(sessionId, takeover) }),
+        ...(!source && typeof takeover === 'string' && takeover && { takeover }),
       });
     } catch (err) {
       if (err instanceof SessionInUseError) {

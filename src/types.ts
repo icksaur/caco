@@ -116,9 +116,10 @@ export interface ResumeConfig {
   /** Who asked for a cold attach (spec-session-in-use). Absent = `automation`, which
    *  never takes over a session another app holds. */
   intent?: AttachIntent;
-  /** Human send only: consumes the request's take-over token. Called only when the
-   *  attach would otherwise be refused; true admits it. */
-  takeover?: () => boolean;
+  /** Human send only: the request's take-over token. Validated and reserved under
+   *  the session's resume lock before the SDK is touched, and consumed only when it
+   *  turns an otherwise refused attach into an admitted one. */
+  takeover?: string;
 }
 
 export interface ResumeResult {

@@ -73,10 +73,11 @@ describe('A7: transfer never carries a runtime lock', () => {
     expect(existsSync(join(dest, 'files', 'inuse.5.lock'))).toBe(false);
   });
 
-  it('the export and import routes copy the SDK dir through the filter', async () => {
+  it('the export and import routes copy the SDK dir through the filtered copy', async () => {
     const { readFileSync } = await import('fs');
     const src = readFileSync(join(process.cwd(), 'src', 'routes', 'sessions.ts'), 'utf8');
-    expect(src).toMatch(/cpSync\(join\(sdkBase, sessionId\)[^;]*filter: excludeRuntimeLocks/);
-    expect(src).toMatch(/cpSync\(join\(sdkDir, sessionId\), targetSdk[^;]*filter: excludeRuntimeLocks/);
+    expect(src).toMatch(/copySdkSessionTree\(join\(sdkBase, sessionId\)/);
+    expect(src).toMatch(/copySdkSessionTree\(join\(sdkDir, sessionId\), targetSdk/);
+    expect(src).not.toMatch(/cpSync\(join\(sdk(Base|Dir), sessionId\)/);
   });
 });

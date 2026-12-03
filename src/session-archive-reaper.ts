@@ -15,7 +15,8 @@
 
 import { sessionManager } from './session-manager.js';
 import { isHerdParent } from './herd.js';
-import { listSessionIds, readSessionHeadResult } from './sdk-session-store.js';
+import { listSessionIds, readSessionHeadResult, readSessionWorkspace } from './sdk-session-store.js';
+import { CACO_CLIENT_NAME } from './session-in-use.js';
 import { getSessionMeta, updateSessionMeta, type SessionMeta } from './session-meta-store.js';
 import {
   AUTO_ARCHIVE_FOLDER,
@@ -78,10 +79,18 @@ export function isAutoArchiveEligible(
   return now - anchor > thresholdMs;
 }
 
+/** workspace.yaml currently names a client other than Caco (spec-session-in-use).
+ *  Covers a foreign session whose `originClient` write has not landed yet. */
+function workspaceIsForeign(sessionId: string): boolean {
+  const client = readSessionWorkspace(sessionId)?.clientName;
+  return !!client && client !== CACO_CLIENT_NAME;
+}
+
 /** Live eligibility for a session id (reads meta + runtime facts). */
 function eligibleNow(sessionId: string): boolean {
   const meta = getSessionMeta(sessionId);
   if (!meta) return false;
+  if (workspaceIsForeign(sessionId)) return false;
   const facts: ReaperFacts = {
     isBusy: sessionManager.isBusy(sessionId),
     isActive: sessionManager.isActive(sessionId),
@@ -341,7 +350,7 @@ export function parkForAutoPark(id: string, now: number): AutoParkSkipReason | '
         if (meta.folder) { staleObserved = true; return; }
         if (meta.orchestratedBy) { staleObserved = true; return; }
         if (meta.kind === 'scheduled') { staleObserved = true; return; }
-        if (meta.originClient) { staleObserved = true; return; }
+        if (meta.originClient || workspaceIsForeign(id)) { staleObserved = true; return; }
         meta.folder = AUTO_ARCHIVE_FOLDER;
         meta.autoArchiveTaggedAt = now;
       },

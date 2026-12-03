@@ -39,6 +39,7 @@ vi.mock('../../src/herd.js', () => ({ isHerdParent: herd.isHerdParent }));
 vi.mock('../../src/sdk-session-store.js', () => ({
   listSessionIds: store.listSessionIds,
   readSessionHeadResult: () => ({ ok: false, kind: 'missing' } as const),
+  readSessionWorkspace: () => null,
 }));
 vi.mock('../../src/session-meta-store.js', () => ({
   getSessionMeta: store.getSessionMeta,

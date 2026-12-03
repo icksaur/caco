@@ -84,6 +84,7 @@ const sdkStore = vi.hoisted(() => {
     }),
     parseSessionModel: vi.fn((sessionId: string) => parsedModels.get(sessionId) ?? null),
     listSessionIds: vi.fn(() => [...listedSessionIds]),
+    listSessionLockPids: vi.fn((): number[] | null => []),
     get STATE_DIR() { return stateDirHolder.path; },
   };
 });

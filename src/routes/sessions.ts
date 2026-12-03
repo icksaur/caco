@@ -42,7 +42,7 @@ import { resolveAgentSelection, visibleAgents, filterSkillCommands } from '../ag
 import { skillToolEnabled } from '../tool-registry.js';
 import { wakeManager } from '../wake-runtime.js';
 import { summarizeWake } from '../wake-core.js';
-import { sessionHeldViewMessage, excludeRuntimeLocks } from '../session-in-use.js';
+import { sessionHeldViewMessage, copySdkSessionTree } from '../session-in-use.js';
 
 /** Written into an export's caco/<id>/ when the export also deletes the source
  *  (a migration). Import consumes it (spec-session-wake). */
@@ -1146,7 +1146,7 @@ router.get('/sessions/:sessionId/export', async (req: Request, res: Response) =>
     // Build a staging directory with the archive structure
     const staging = mkdtempSync(join(tmpdir(), 'caco-export-'));
     try {
-      cpSync(join(sdkBase, sessionId), join(staging, 'sdk', sessionId), { recursive: true, filter: excludeRuntimeLocks });
+      copySdkSessionTree(join(sdkBase, sessionId), join(staging, 'sdk', sessionId));
       if (existsSync(join(cacoBase, sessionId))) {
         cpSync(join(cacoBase, sessionId), join(staging, 'caco', sessionId), { recursive: true });
         // A migration (export + delete) keeps the session's wake armed on import;
@@ -1274,7 +1274,7 @@ router.post('/sessions/import', async (req: Request, res: Response) => {
       }
 
       // Copy to target locations
-      cpSync(join(sdkDir, sessionId), targetSdk, { recursive: true, force: true, filter: excludeRuntimeLocks });
+      copySdkSessionTree(join(sdkDir, sessionId), targetSdk, { force: true });
       let wakeMigrated = false;
       if (ex(join(cacoDir, sessionId))) {
         const marker = join(cacoDir, sessionId, WAKE_MIGRATION_MARKER);

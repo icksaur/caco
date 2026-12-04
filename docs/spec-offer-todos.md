@@ -181,15 +181,32 @@ tool would not improve the judgment of what is the user's job (that comes from t
 description either way), would be hidden in other apps that open the session, and
 could be deferred. The `caco-actions` block keeps rendering as plain text elsewhere.
 
-**Prompt changes** (the `todo:` paragraph of Response Actions):
+**Prompt changes.** The rules below are the full reference and live in
+`docs/spec-response-actions.md`, which sessions can read through `caco_docs`. The
+Response Actions section is in every session's prompt on every turn, so its `todo:`
+paragraph stays short: the tap test, the link rule, one human step per todo, and one
+example. Target text (about 90 words):
 
-1. **The tap test.** "If a tap could get you to do it, it is a button, not a todo.
-   If you are unsure whether you can do it, try first." Button-worthy, with
-   examples: sending a message, re-queuing a build, creating a PR, delegating to
-   another session, anything you have a tool for. A send button needs the message
-   text in the reply, so the tap sends something the user has read. Truly human:
-   presence or identity checks, sign-in and access requests, portals you have no
-   tool for, in-person conversations. Never a todo: refreshing or reloading Caco.
+> A `todo:` line is a task only the user can do. If a tap could get you to do it,
+> make it a button instead; if unsure, try it first, unless it contacts someone.
+> Messages to people are always buttons, with the message text in your reply.
+> Include the full https link to the exact page; never guess or build a URL, name the
+> page instead. One human step per todo, for now only: future or conditional steps go
+> in prose. Example: `todo: Do proof of presence on PR 5968430 at <url>` plus the
+> button `Done, set autocomplete`.
+
+Full rules:
+
+1. **The tap test.** "If a tap could get you to do it, it is a button, not a todo."
+   **Try first, only for work that contacts no one:** if unsure whether you can do
+   something that sends nothing to a person (re-queue a build, create a PR, look
+   something up), try it. Anything that contacts a person (Teams, mail, PR comments,
+   ICM posts) is never tried unasked: it is a button, and the message text must be
+   in the reply so the tap sends something the user has read. Button-worthy:
+   sending a message, re-queuing a build, creating a PR, delegating to another
+   session, anything you have a tool for. Truly human: presence or identity checks,
+   sign-in and access requests, portals you have no tool for, in-person
+   conversations. Never a todo: refreshing or reloading Caco.
 2. **A link to the exact page, never a guessed one.** Every todo includes the full
    https URL of the exact place the user acts (the PR, the portal page); look it up
    if you can. Never guess or construct a URL. If you cannot find the page, name it
@@ -210,11 +227,9 @@ could be deferred. The `caco-actions` block keeps rendering as plain text elsewh
   text is short on the pager, and it is constant, so `sameOffer` is stable across
   re-issues. It is stored in `responseOptions` like any button, so older clients,
   the pager and peers all show it.
-- **Measurement log.** Once per offer that has todos, log
-  `[OFFER] todos=<n> withUrl=<m> doneAdded=<bool> session=<id8>` (no todo text,
-  since it can echo mail or PR content). This gives the URL rate and how often the
-  backstop fires. Misclassified todos cannot be detected automatically; a periodic
-  hand sample covers that.
+- **No measurement log.** Nobody reads a log line, so none is added. Whether the
+  prompt works is checked the way the evidence above was gathered: sample real
+  `todo:` lines from session history again after about a month.
 
 ## Invariants
 
@@ -280,13 +295,12 @@ could be deferred. The `caco-actions` block keeps rendering as plain text elsewh
 - A11. Unit (parse): a todo-only block stores the todos plus exactly one
   `Done, continue` button; a block with any button gets none; re-parsing the same
   block yields the same list (no new offer).
-- A12. Unit (parse): an offer with todos logs one `[OFFER] todos=<n> withUrl=<m>
-  doneAdded=<bool>` line with the short session id and no todo text; an offer
-  without todos logs nothing.
-- A13. Unit (prompt): the todo paragraph contains the tap test and "try first", the
-  button-worthy and truly-human examples, the send-text rule, the exact-page and
-  never-guess URL rules, the one-imperative and no-future-steps rule, and the
-  presence-plus-button example.
+- A12. Unit (prompt): the `todo:` paragraph of Response Actions stays at or under
+  about 120 words, and `docs/spec-response-actions.md` carries the full rules.
+- A13. Unit (prompt): the todo paragraph contains the tap test, "try first" limited
+  to work that contacts no one, messages to people as buttons with the text in the
+  reply, the exact-page and never-guess URL rules, the one-step and
+  no-future-steps rule, and the presence-plus-button example.
 
 ## Plan
 
@@ -298,8 +312,8 @@ could be deferred. The `caco-actions` block keeps rendering as plain text elsewh
    notifier. Tests A5, A6.
 4. Prompt rewrite. Test A7. Docs: `docs/spec-response-actions.md` (todo lines, links,
    JSON recovery), README offer section.
-5. Hardening: prompt paragraph rewrite (A13); synthesized Done button and the
-   measurement log in the parser (A11, A12); update `docs/spec-response-actions.md`.
+5. Hardening: short `todo:` paragraph in the prompt (A12, A13); synthesized Done
+   button in the parser (A11); full rules in `docs/spec-response-actions.md`.
 
 ## Rationale
 

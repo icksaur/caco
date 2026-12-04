@@ -166,6 +166,56 @@ The Response Actions section of `src/prompts.ts` becomes:
 The example block in the prompt shows the exact format, including one todo line with
 a URL, so the model copies plain lines rather than inventing a structure.
 
+### Hardening (amendment, Dec 2026)
+
+**Evidence.** In 32 recent sessions on the laptop there were 14 real `todo:` lines.
+Only one had a URL. About half were not the user's job: re-queuing a build (3), a
+Teams ping or "ask X to reassign" (3) that a tapped send could do, telling another
+session something (a delegate call), creating a draft PR, and "refresh the pager"
+(a UI chore). The good ones were truly human: proof of presence on a PR, uploading
+a passport to a vendor portal, renewing access. One live offer held only a todo, so
+the pager card had no one-tap way to say it was done.
+
+**Decision: harden the prompt plus a small parser backstop, not an MCP tool.** A
+tool would not improve the judgment of what is the user's job (that comes from the
+description either way), would be hidden in other apps that open the session, and
+could be deferred. The `caco-actions` block keeps rendering as plain text elsewhere.
+
+**Prompt changes** (the `todo:` paragraph of Response Actions):
+
+1. **The tap test.** "If a tap could get you to do it, it is a button, not a todo.
+   If you are unsure whether you can do it, try first." Button-worthy, with
+   examples: sending a message, re-queuing a build, creating a PR, delegating to
+   another session, anything you have a tool for. A send button needs the message
+   text in the reply, so the tap sends something the user has read. Truly human:
+   presence or identity checks, sign-in and access requests, portals you have no
+   tool for, in-person conversations. Never a todo: refreshing or reloading Caco.
+2. **A link to the exact page, never a guessed one.** Every todo includes the full
+   https URL of the exact place the user acts (the PR, the portal page); look it up
+   if you can. Never guess or construct a URL. If you cannot find the page, name it
+   instead (the portal, or the email by sender and date) and say the link was not
+   found. A wrong link is worse than none.
+3. **One imperative per todo, and only for now.** No "once X, then Y". A future or
+   conditional step is not a todo yet: it goes in the prose or a later wake. When
+   the human step is followed by work you can do, pair them: the todo for the
+   human step plus a button for the rest, as in the prompt example:
+   `todo: Do proof of presence on PR 5968430 at <url>` with the button
+   `Done, set autocomplete`.
+4. Keep the existing "add a Done button" guidance; the parser now backstops it.
+
+**Parser changes** (`src/offer-action-parse.ts`, applied after caps):
+
+- **Synthesized Done button.** When a block has at least one todo and no buttons,
+  append the fixed button `Done, continue`. The session knows its own todos, the
+  text is short on the pager, and it is constant, so `sameOffer` is stable across
+  re-issues. It is stored in `responseOptions` like any button, so older clients,
+  the pager and peers all show it.
+- **Measurement log.** Once per offer that has todos, log
+  `[OFFER] todos=<n> withUrl=<m> doneAdded=<bool> session=<id8>` (no todo text,
+  since it can echo mail or PR content). This gives the URL rate and how often the
+  backstop fires. Misclassified todos cannot be detected automatically; a periodic
+  hand sample covers that.
+
 ## Invariants
 
 - I1. A current client never sends a todo line as a prompt. (An older cached client
@@ -173,6 +223,7 @@ a URL, so the model copies plain lines rather than inventing a structure.
 - I2. Todos and buttons share one stored list and one offer lifecycle.
 - I3. A block with only todos is an offer (the session is waiting on the user).
 - I4. The displayed todo text is the line as written, `todo:` included.
+- I5. A stored offer that contains a todo always contains at least one button.
 
 ## Considerations
 
@@ -183,8 +234,8 @@ a URL, so the model copies plain lines rather than inventing a structure.
   Both mixed directions are covered by A10.
 - Todo text can echo content from mail or PRs. It is rendered as escaped plain text
   and is never sent anywhere, so it cannot inject a prompt.
-- A todo-only block leaves the user no one-tap way to report "done" from the pager
-  card; the well still works, and the prompt guidance asks for a "Done" button.
+- A todo-only block gets a parser-added `Done, continue` button (see Hardening), so
+  the pager card always has a one-tap way to report "done".
 - Muted options (the post-send muted state) mute buttons only; todos look the same.
 
 ## Risks and Mitigations
@@ -226,6 +277,16 @@ a URL, so the model copies plain lines rather than inventing a structure.
   a todo offer, and a new client with an old peer (no todos) renders as today; the
   pager fails closed (todos as text) when the helper global is missing; a stale card
   removes todo links.
+- A11. Unit (parse): a todo-only block stores the todos plus exactly one
+  `Done, continue` button; a block with any button gets none; re-parsing the same
+  block yields the same list (no new offer).
+- A12. Unit (parse): an offer with todos logs one `[OFFER] todos=<n> withUrl=<m>
+  doneAdded=<bool>` line with the short session id and no todo text; an offer
+  without todos logs nothing.
+- A13. Unit (prompt): the todo paragraph contains the tap test and "try first", the
+  button-worthy and truly-human examples, the send-text rule, the exact-page and
+  never-guess URL rules, the one-imperative and no-future-steps rule, and the
+  presence-plus-button example.
 
 ## Plan
 
@@ -237,6 +298,8 @@ a URL, so the model copies plain lines rather than inventing a structure.
    notifier. Tests A5, A6.
 4. Prompt rewrite. Test A7. Docs: `docs/spec-response-actions.md` (todo lines, links,
    JSON recovery), README offer section.
+5. Hardening: prompt paragraph rewrite (A13); synthesized Done button and the
+   measurement log in the parser (A11, A12); update `docs/spec-response-actions.md`.
 
 ## Rationale
 

@@ -12,8 +12,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('../../public/ts/chat-draft-api.js', () => ({
   getDraft: vi.fn(async () => null),
+  readDraft: vi.fn(async () => ({ ok: true, text: '' })),
   putDraft: vi.fn(async () => true),
   deleteDraft: vi.fn(async () => true),
+  DRAFT_CHANGED_EVENT: 'caco:draft-changed',
   _resetDraftQueueForTests: vi.fn(),
 }));
 vi.mock('../../public/ts/toast.js', () => ({
@@ -76,31 +78,73 @@ function makeCache(): DraftCache & { _map: Map<string, string> } {
 
 describe('ChatFormController', () => {
   beforeEach(() => {
-    vi.mocked(draftApi.getDraft).mockClear();
+    vi.mocked(draftApi.readDraft).mockClear();
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: true, text: '' }));
     vi.mocked(draftApi.putDraft).mockClear();
     vi.mocked(draftApi.deleteDraft).mockClear();
     vi.mocked(showToast).mockClear();
     vi.useFakeTimers();
   });
 
-  it('bind sets binding and triggers a one-shot disk hydrate', () => {
+  it('bind sets binding and syncs the draft from the server', () => {
     const form = makeForm();
     const cache = makeCache();
     const c = new ChatFormController(form, 'chatting', cache);
     c.attach();
     c.bind('s1');
     expect(c.binding).toEqual({ sessionId: 's1', key: 's1' });
-    expect(draftApi.getDraft).toHaveBeenCalledWith('s1');
+    expect(draftApi.readDraft).toHaveBeenCalledWith('s1');
   });
 
-  it('bind to the same key twice in one page-load only hydrates once', () => {
+  it('every bind re-syncs, so a draft written by the pager shows up', async () => {
     const form = makeForm();
+    const ta = (form as unknown as { _ta: HTMLTextAreaElement })._ta;
+    const cache = makeCache();
+    const c = new ChatFormController(form, 'chatting', cache);
+    c.attach();
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: true, text: 'v1' }));
+    c.bind('s1');
+    await vi.runAllTimersAsync();
+    expect(ta.value).toBe('v1');
+
+    c.bind('s2');
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: true, text: 'v2 from pager' }));
+    c.bind('s1');
+    await vi.runAllTimersAsync();
+    expect(draftApi.readDraft).toHaveBeenCalledTimes(3);
+    expect(ta.value).toBe('v2 from pager');
+    expect(cache._map.get('s1')).toBe('v2 from pager');
+  });
+
+  it('a sync never replaces text typed here that the server has not seen', async () => {
+    const form = makeForm();
+    const ta = (form as unknown as { _ta: HTMLTextAreaElement })._ta;
     const cache = makeCache();
     const c = new ChatFormController(form, 'chatting', cache);
     c.attach();
     c.bind('s1');
+    await vi.runAllTimersAsync();
+    ta.value = 'mine';
+    const handler = vi.mocked(ta.addEventListener).mock.calls.find(call => call[0] === 'input')?.[1] as () => void;
+    handler();
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: true, text: 'from pager' }));
+    await c.syncFromDisk('s1', 's1');
+    expect(ta.value).toBe('mine');
+    expect(cache._map.get('s1')).toBe('mine');
+  });
+
+  it('a failed read leaves the draft alone', async () => {
+    const form = makeForm();
+    const ta = (form as unknown as { _ta: HTMLTextAreaElement })._ta;
+    const cache = makeCache();
+    const c = new ChatFormController(form, 'chatting', cache);
+    c.attach();
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: true, text: 'saved' }));
     c.bind('s1');
-    expect(draftApi.getDraft).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    vi.mocked(draftApi.readDraft).mockImplementation(async () => ({ ok: false, text: '' }));
+    await c.syncFromDisk('s1', 's1');
+    expect(ta.value).toBe('saved');
   });
 
   it('typing updates the cache synchronously and schedules a PUT after debounce', () => {

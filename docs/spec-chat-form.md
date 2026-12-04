@@ -35,6 +35,16 @@ textarea `input` event, debounced 1000 ms. Writes are **serialized through a sin
 async queue** (`_resetDraftQueueForTests` guards it in tests) so a late write can
 never clobber a newer one or land in the wrong session.
 
+**Shared with the pager.** The pager's free-text well reads and writes the same
+per-session draft (directly in standalone `pager.html`, through the bridge's
+`draft-get/put/delete` actions in the portal). So each form also keeps, per key,
+the text last known to be on the server (`synced`), and `syncFromDisk` (via
+`readDraft`, which tells "no draft" from a failed read) adopts the server's text
+only while the local text still equals it, i.e. nothing typed here is unsaved. It
+runs on every `bind`, on textarea focus, on window focus or tab visibility, and on
+`caco:draft-changed` (fired when the bridge wrote a draft for the bound session).
+The pager applies the same rule to its wells.
+
 ## Invariants
 
 - **No cross-form/module-global state** (invariant): each form's textarea, draft,

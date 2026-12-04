@@ -18,14 +18,18 @@ export const BRIDGE = {
 export const WATCH_TTL_MS = 60_000;
 const WAIT_MS = 10_000;
 const MAX_TEXT = 100_000;
+/** Mirrors the server's 1 MiB draft body cap, in characters. */
+export const MAX_DRAFT_TEXT = 1_000_000;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const REQ_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface WatchRequest { type: typeof BRIDGE.WATCH }
+/** Draft actions share the chat input's server draft (one per session). */
+export type DraftAction = 'draft-get' | 'draft-put' | 'draft-delete';
 export interface ActionRequest {
   type: typeof BRIDGE.ACTION;
   reqId: string;
-  action: 'send' | 'dismiss';
+  action: 'send' | 'dismiss' | DraftAction;
   sessionId: string;
   text?: string;
 }
@@ -37,6 +41,8 @@ export interface ActionResult {
   ok: boolean;
   status: number;
   error?: string;
+  /** The draft text, on a successful draft-get ('' when there is none). */
+  text?: string;
 }
 
 export function isValidSessionId(id: unknown): id is string {
@@ -54,8 +60,12 @@ export function parseBridgeRequest(data: unknown): BridgeRequest | null {
   if (d.type === BRIDGE.WATCH) return { type: BRIDGE.WATCH };
   if (d.type !== BRIDGE.ACTION) return null;
   if (!isValidReqId(d.reqId) || !isValidSessionId(d.sessionId)) return null;
-  if (d.action === 'dismiss') {
-    return { type: BRIDGE.ACTION, reqId: d.reqId, action: 'dismiss', sessionId: d.sessionId };
+  if (d.action === 'dismiss' || d.action === 'draft-get' || d.action === 'draft-delete') {
+    return { type: BRIDGE.ACTION, reqId: d.reqId, action: d.action, sessionId: d.sessionId };
+  }
+  if (d.action === 'draft-put') {
+    if (typeof d.text !== 'string' || !d.text.trim() || d.text.length > MAX_DRAFT_TEXT) return null;
+    return { type: BRIDGE.ACTION, reqId: d.reqId, action: 'draft-put', sessionId: d.sessionId, text: d.text };
   }
   if (d.action === 'send') {
     if (typeof d.text !== 'string') return null;
@@ -85,7 +95,7 @@ export function isAllowedParentOrigin(origin: string, ownOrigin: string, allowed
   return allowed.includes(origin);
 }
 
-/** The HTTP request that performs an action, the same one standalone pager.html makes. */
+/** The HTTP request that performs a send or dismiss, the same one standalone pager.html makes. */
 export function actionRequest(req: ActionRequest): { url: string; body: Record<string, unknown> } {
   const base = '/api/sessions/' + encodeURIComponent(req.sessionId);
   if (req.action === 'send') return { url: base + '/messages', body: { prompt: req.text, origin: 'user' } };
@@ -106,8 +116,19 @@ export interface PagerBridgeDeps {
   fetchFn: typeof fetch;
   /** The page's human UI token headers, sent with a send action (spec-runaway-safety). */
   humanHeaders?: () => Record<string, string>;
+  /** The chat input's draft client, so pager draft writes queue behind the
+   *  chat form's own writes for the same session. Absent: draft actions fail. */
+  drafts?: PagerDraftStore;
+  /** A draft was written for this session; the chat form may adopt it. */
+  onDraftWritten?: (sessionId: string) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+}
+
+export interface PagerDraftStore {
+  read(sessionId: string): Promise<{ ok: boolean; text: string }>;
+  put(sessionId: string, text: string): Promise<boolean>;
+  remove(sessionId: string): Promise<boolean>;
 }
 
 /**
@@ -184,6 +205,25 @@ export function installPagerBridge(deps: PagerBridgeDeps): { handle(e: MessageEv
     postParent(result, origin);
   }
 
+  /** Called synchronously from handle(), so the store's per-session queue
+   *  keeps the portal's draft requests in the order they arrived. */
+  function draftAct(req: ActionRequest, origin: string): void {
+    const store = deps.drafts;
+    const reply = (ok: boolean, text?: string): void => {
+      postParent({ type: BRIDGE.RESULT, reqId: req.reqId, ok, status: ok ? 200 : 0, ...(ok ? {} : { error: 'Draft not saved' }), ...(text !== undefined ? { text } : {}) }, origin);
+    };
+    if (!store) { reply(false); return; }
+    if (req.action === 'draft-get') {
+      void store.read(req.sessionId).then(r => reply(r.ok, r.ok ? r.text : undefined), () => reply(false));
+      return;
+    }
+    const write = req.action === 'draft-put' ? store.put(req.sessionId, req.text ?? '') : store.remove(req.sessionId);
+    void write.then(ok => {
+      if (ok) { try { deps.onDraftWritten?.(req.sessionId); } catch { /* the reply must still go out */ } }
+      reply(ok);
+    }, () => reply(false));
+  }
+
   function handle(e: MessageEvent): void {
     if (e.source !== win.parent || win.parent === win) return;
     const req = parseBridgeRequest(e.data);
@@ -199,7 +239,8 @@ export function installPagerBridge(deps: PagerBridgeDeps): { handle(e: MessageEv
       if (!running) void feed();
       return;
     }
-    void act(req, e.origin);
+    if (req.action === 'send' || req.action === 'dismiss') void act(req, e.origin);
+    else draftAct(req, e.origin);
   }
 
   win.addEventListener('message', handle);

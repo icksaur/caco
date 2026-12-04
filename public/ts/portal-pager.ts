@@ -6,7 +6,7 @@
  * routes Send/Dismiss back to the owning instance. pager.html?portal=1 renders
  * the board through `window.cacoPortalPager`.
  */
-import { BRIDGE, isValidSessionId, originOf, type ActionResult } from './pager-bridge.js';
+import { BRIDGE, isValidSessionId, originOf, type ActionRequest, type ActionResult } from './pager-bridge.js';
 import { isGlyphFolder } from './glyph-folder.js';
 import { createAttentionOwner, mountEnableControl, pageIsAttended, type OwnerWindow } from './attention-owner.js';
 import { createNavQueue, type NavQueue } from './portal-nav.js';
@@ -205,12 +205,15 @@ export interface PortalPager {
   current(): MergedView;
   send(key: string, text: string): Promise<void>;
   dismiss(key: string): Promise<void>;
+  /** The session's shared chat draft, on its own instance. get resolves to
+   *  the text ('' when none); put and delete resolve to ''. */
+  draft(key: string, op: 'get' | 'put' | 'delete', text?: string): Promise<string>;
   open(key: string): void;
   kick(): void;
   tick(): void;
 }
 
-interface Pending { peerId: string; resolve(): void; reject(e: Error): void; timer: unknown }
+interface Pending { peerId: string; resolve(text: string): void; reject(e: Error): void; timer: unknown }
 
 export function createPortalPager(deps: PortalPagerDeps): PortalPager {
   const now = deps.now ?? (() => Date.now());
@@ -295,7 +298,7 @@ export function createPortalPager(deps: PortalPagerDeps): PortalPager {
       if (!p || p.peerId !== peer.id) return;
       pending.delete(res.reqId);
       clearTimer(p.timer);
-      if (res.ok === true) p.resolve();
+      if (res.ok === true) p.resolve(typeof res.text === 'string' ? res.text : '');
       else {
         const err = new Error(typeof res.error === 'string' ? res.error : 'Failed') as Error & { status?: number };
         err.status = typeof res.status === 'number' ? res.status : 0;
@@ -304,14 +307,14 @@ export function createPortalPager(deps: PortalPagerDeps): PortalPager {
     }
   }
 
-  function act(key: string, action: 'send' | 'dismiss', text?: string): Promise<void> {
+  function act(key: string, action: ActionRequest['action'], text?: string): Promise<string> {
     const parsed = parseCardKey(key);
     const peer = parsed ? deps.getPeers().find(p => p.id === parsed.peerId) : undefined;
     const origin = peer ? frameOriginOf(peer) : null;
     const w = peer ? deps.getFrameWindow(peer.id) : null;
     if (!parsed || !peer || !origin || !w) return Promise.reject(Object.assign(new Error('Instance not available'), { status: 0 }));
     const reqId = 'r' + (++seq) + '_' + Math.random().toString(36).slice(2, 10);
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
       const timer = setTimer(() => {
         pending.delete(reqId);
         reject(Object.assign(new Error(peer.name + ' did not answer'), { status: 0 }));
@@ -327,8 +330,9 @@ export function createPortalPager(deps: PortalPagerDeps): PortalPager {
     handleMessage,
     subscribe(cb) { subs.add(cb); cb(current()); return () => { subs.delete(cb); }; },
     current,
-    send: (key, text) => act(key, 'send', text),
-    dismiss: key => act(key, 'dismiss'),
+    send: (key, text) => act(key, 'send', text).then(() => undefined),
+    dismiss: key => act(key, 'dismiss').then(() => undefined),
+    draft: (key, op, text) => act(key, ('draft-' + op) as ActionRequest['action'], op === 'put' ? text ?? '' : undefined),
     open(key) {
       const parsed = parseCardKey(key);
       if (parsed) deps.openSession(parsed.peerId, parsed.sessionId);

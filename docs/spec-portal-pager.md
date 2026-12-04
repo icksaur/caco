@@ -36,6 +36,7 @@ portal would need CORS with credentials on `/api/pager` and `/api/sessions/:id/m
 | portal -> instance | `caco:pager:watch` | Start or renew a pager feed. Renewed every 15 s; the feed stops after 60 s without renewal. |
 | instance -> portal | `caco:pager:view` `{view}` | The instance's `/api/pager` snapshot, sent after every long-poll return (at most 10 s apart, so it doubles as a heartbeat). |
 | portal -> instance | `caco:pager:action` `{reqId, action:'send'|'dismiss', sessionId, text?}` | Perform the same POST `pager.html` does. |
+| portal -> instance | `caco:pager:action` `{reqId, action:'draft-get'|'draft-put'|'draft-delete', sessionId, text?}` | Read or write the session's chat draft through the frame's own draft client (queued with the chat form's writes); the result of a get carries `text`. |
 | instance -> portal | `caco:pager:result` `{reqId, ok, status, error?}` | Outcome, with the HTTP status so 404/409 keep their meaning. |
 | instance -> portal | `caco:pager:refused` | The portal's origin is not on this instance's allowlist. |
 

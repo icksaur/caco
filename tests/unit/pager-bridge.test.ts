@@ -56,7 +56,7 @@ describe('actionRequest (P3)', () => {
   });
 });
 
-function harness(opts: { allowed?: string[]; fetchImpl?: PagerBridgeDeps['fetchFn'] } = {}) {
+function harness(opts: { allowed?: string[]; fetchImpl?: PagerBridgeDeps['fetchFn']; drafts?: PagerBridgeDeps['drafts']; onDraftWritten?: PagerBridgeDeps['onDraftWritten'] } = {}) {
   const posted: Array<{ msg: Record<string, unknown>; origin: string }> = [];
   const parent = { postMessage: (msg: Record<string, unknown>, origin: string) => { posted.push({ msg, origin }); } };
   let listener: ((e: MessageEvent) => void) | null = null;
@@ -69,6 +69,7 @@ function harness(opts: { allowed?: string[]; fetchImpl?: PagerBridgeDeps['fetchF
   let t = 1000;
   const bridge = installPagerBridge({
     win, allowed: opts.allowed ?? ['http://localhost:53000'], fetchFn,
+    drafts: opts.drafts, onDraftWritten: opts.onDraftWritten,
     now: () => t, sleep: () => new Promise(() => {}),
   });
   const send = (data: unknown, origin = 'http://localhost:53000', source: unknown = parent) =>
@@ -78,6 +79,47 @@ function harness(opts: { allowed?: string[]; fetchImpl?: PagerBridgeDeps['fetchF
 }
 
 describe('installPagerBridge (P2, P3)', () => {
+  it('draft actions go through the shared draft store and report back', async () => {
+    const store = new Map<string, string>([['s1', 'from chat']]);
+    const written: string[] = [];
+    const drafts = {
+      read: vi.fn(async (id: string) => ({ ok: true, text: store.get(id) ?? '' })),
+      put: vi.fn(async (id: string, text: string) => { store.set(id, text); return true; }),
+      remove: vi.fn(async (id: string) => { store.delete(id); return true; }),
+    };
+    const h = harness({ drafts, onDraftWritten: id => { written.push(id); } });
+    h.send({ type: BRIDGE.ACTION, reqId: 'g1', action: 'draft-get', sessionId: 's1' });
+    h.send({ type: BRIDGE.ACTION, reqId: 'p1', action: 'draft-put', sessionId: 's1', text: '  from pager ' });
+    h.send({ type: BRIDGE.ACTION, reqId: 'd1', action: 'draft-delete', sessionId: 's2' });
+    await h.flush();
+    expect(h.posted.map(p => p.msg)).toEqual([
+      { type: BRIDGE.RESULT, reqId: 'g1', ok: true, status: 200, text: 'from chat' },
+      { type: BRIDGE.RESULT, reqId: 'p1', ok: true, status: 200 },
+      { type: BRIDGE.RESULT, reqId: 'd1', ok: true, status: 200 },
+    ]);
+    // Untrimmed: a draft is stored exactly as typed.
+    expect(store.get('s1')).toBe('  from pager ');
+    expect(written).toEqual(['s1', 's2']);
+    expect(h.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('a failed draft read or a missing store answers not ok, without text', async () => {
+    const h = harness({ drafts: { read: async () => ({ ok: false, text: '' }), put: async () => true, remove: async () => true } });
+    h.send({ type: BRIDGE.ACTION, reqId: 'g1', action: 'draft-get', sessionId: 's1' });
+    await h.flush();
+    const h2 = harness();
+    h2.send({ type: BRIDGE.ACTION, reqId: 'g2', action: 'draft-get', sessionId: 's1' });
+    await h2.flush();
+    expect(h.posted[0].msg).toMatchObject({ reqId: 'g1', ok: false });
+    expect(h.posted[0].msg.text).toBeUndefined();
+    expect(h2.posted[0].msg).toMatchObject({ reqId: 'g2', ok: false });
+  });
+
+  it('rejects an empty draft-put; deleting is its own action', () => {
+    expect(parseBridgeRequest({ type: BRIDGE.ACTION, reqId: 'p', action: 'draft-put', sessionId: 's1', text: '  ' })).toBeNull();
+    expect(parseBridgeRequest({ type: BRIDGE.ACTION, reqId: 'p', action: 'draft-put', sessionId: 's1' })).toBeNull();
+  });
+
   it('ignores messages not from the parent window', async () => {
     const h = harness();
     h.send({ type: BRIDGE.WATCH }, 'http://localhost:53000', {});

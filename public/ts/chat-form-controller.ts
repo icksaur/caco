@@ -20,7 +20,7 @@
  * See docs/spec-chat-form.md §"Phase R3".
  */
 
-import { getDraft, putDraft, deleteDraft } from './chat-draft-api.js';
+import { readDraft, putDraft, deleteDraft, DRAFT_CHANGED_EVENT } from './chat-draft-api.js';
 import { showToast } from './toast.js';
 import { FormPopups, autoResize } from './chat-form-popups.js';
 import { findCommand } from './command-registry.js';
@@ -117,9 +117,10 @@ export class ChatFormController {
    *  while a steer/send is still in flight. */
   private submitting = false;
 
-  /** Keys this controller has already hydrated from disk this page-
-   *  load. Restore-on-bind is a one-shot per key. */
-  private hydrated = new Set<string>();
+  /** Per key, the draft text last known to be on the server. The draft
+   *  is shared with the pager, so a sync adopts the server's text only
+   *  while the local text still equals this (nothing typed here since). */
+  private synced = new Map<string, string>();
 
   constructor(form: HTMLFormElement, view: 'newChat' | 'chatting', cache: DraftCache) {
     this.form = form;
@@ -142,6 +143,20 @@ export class ChatFormController {
     this.popups.attach();
     this.textarea.addEventListener('input', () => this.onInput());
     this.textarea.addEventListener('keydown', (e) => this.onKeydown(e));
+
+    // The pager edits the same draft; pick up its text when the user comes back.
+    const resync = (): void => { if (this.binding) void this.syncFromDisk(this.binding.sessionId, this.binding.key); };
+    this.textarea.addEventListener('focus', resync);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', resync);
+      window.addEventListener(DRAFT_CHANGED_EVENT, (e) => {
+        const id = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+        if (this.binding && this.binding.sessionId === id) resync();
+      });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) resync(); });
+    }
 
     const stopBtn = this.form.querySelector('.stop-btn') as HTMLButtonElement | null;
     stopBtn?.addEventListener('click', () => {
@@ -349,7 +364,14 @@ export class ChatFormController {
     // disk directly. Don't touch the textarea (it belongs to a
     // different session now).
     this.cache.setDraftCache(launchBinding.key, message);
-    void putDraft(launchBinding.sessionId, message);
+    this.persist(launchBinding.sessionId, launchBinding.key, message);
+  }
+
+  /** Store a draft for a session this form is not showing (cache + server),
+   *  recording the sync so later pager edits are still adopted. */
+  persistFor(sessionId: string, text: string): void {
+    this.cache.setDraftCache(sessionId, text);
+    this.persist(sessionId, sessionId, text);
   }
 
   /** Try to execute a leading slash-command in the given message.
@@ -400,14 +422,14 @@ export class ChatFormController {
 
   /** Bind (or rebind) the form to a session (or null for newchat).
    *  Flushes any pending debounce for the prior binding, then sets
-   *  the new binding, restores from in-memory cache, kicks off a
-   *  one-shot disk hydrate if not already done for this key. */
+   *  the new binding, restores from in-memory cache, then syncs with
+   *  the server copy, which the pager may have changed. */
   bind(sessionId: string | null): void {
     this.flushPending();
     const key = sessionId ?? NEWCHAT_DRAFT_KEY;
     this.binding = { sessionId, key };
     this.restoreFromCache(key);
-    void this.hydrateFromDisk(sessionId, key);
+    void this.syncFromDisk(sessionId, key);
   }
 
   /** Flush any pending debounced draft for the currently-scheduled
@@ -419,9 +441,14 @@ export class ChatFormController {
     this.cancelTimer();
     const text = this.cache.getDraftCache(key) ?? '';
     const sessionId = key === NEWCHAT_DRAFT_KEY ? null : key;
-    if (text.trim() && this.isWithinCap(text)) void putDraft(sessionId, text);
-    else if (!text.trim()) void deleteDraft(sessionId);
     // If over-cap and non-empty: skip (consistent with onInput).
+    if (!text.trim() || this.isWithinCap(text)) this.persist(sessionId, key, text);
+  }
+
+  /** PUT or DELETE, recording what the server holds once it succeeds. */
+  private persist(sessionId: string | null, key: string, text: string): void {
+    if (text.trim()) void putDraft(sessionId, text).then(ok => { if (ok) this.synced.set(key, text); });
+    else void deleteDraft(sessionId).then(ok => { if (ok) this.synced.set(key, ''); });
   }
 
   /** Send-time: cancel any pending PUT, clear in-memory cache for
@@ -439,7 +466,7 @@ export class ChatFormController {
     const { sessionId, key } = this.binding;
     this.cancelTimer();
     this.cache.setDraftCache(key, '');
-    void deleteDraft(sessionId);
+    this.persist(sessionId, key, '');
   }
 
   /** @deprecated Use clearDraft. Retained as alias for any external caller. */
@@ -496,8 +523,7 @@ export class ChatFormController {
     this.draftTimer = setTimeout(() => {
       this.draftTimer = null;
       this.draftTimerKey = null;
-      if (text.trim()) void putDraft(sessionId, text);
-      else void deleteDraft(sessionId);
+      this.persist(sessionId, key, text);
     }, DRAFT_DEBOUNCE_MS);
     this.draftTimerKey = key;
   }
@@ -510,21 +536,37 @@ export class ChatFormController {
     this.textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  private async hydrateFromDisk(sessionId: string | null, key: string): Promise<void> {
-    if (this.hydrated.has(key)) return;
-    this.hydrated.add(key);
-    if (this.cache.getDraftCache(key) !== undefined) return;  // in-memory wins
-    const text = await getDraft(sessionId);
-    if (text === null || text === '') return;
-    // Race-safe: re-check that the cache is still empty AND the
-    // textarea is still empty before adopting (user may have typed
-    // since fetch started; binding may have changed mid-flight).
-    if (this.cache.getDraftCache(key) !== undefined) return;
-    if (this.binding?.key !== key) return;
-    if (this.textarea.value) return;
+  /** True when the local text holds nothing typed here that the server
+   *  lacks: it equals the last synced text, or, before any sync, is empty.
+   *  Only then may the server's copy replace it. */
+  private isClean(key: string, local: string): boolean {
+    if (this.draftTimerKey === key) return false;
+    const base = this.synced.get(key);
+    return base === undefined ? local === '' : local === base;
+  }
+
+  /** Adopt the server's draft (written by the pager, another tab, or an
+   *  earlier page load) unless the user has unsynced edits here. */
+  async syncFromDisk(sessionId: string | null, key: string): Promise<void> {
+    const before = normalize(this.cache.getDraftCache(key));
+    if (!this.isClean(key, before)) return;
+    const res = await readDraft(sessionId);
+    if (!res.ok) return;
+    // Race-safe: the user may have typed, or a write started, mid-flight.
+    if (normalize(this.cache.getDraftCache(key)) !== before || !this.isClean(key, before)) return;
+    const text = normalize(res.text);
+    this.synced.set(key, text);
+    if (text === before) return;
     this.cache.setDraftCache(key, text);
+    if (this.binding?.key !== key) return;
+    if (normalize(this.textarea.value) !== before) return;
     this.textarea.value = text;
     this.suppressNextInput = true;
     this.textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }
+}
+
+/** Whitespace-only is no draft, matching the cache and the writes. */
+function normalize(text: string | undefined): string {
+  return text && text.trim() ? text : '';
 }

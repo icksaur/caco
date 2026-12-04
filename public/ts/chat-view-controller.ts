@@ -563,6 +563,7 @@ class ChatViewController {
       return;
     }
     const merged = merge(this.sessionDrafts.get(sessionId) ?? '');
+    if (this.chattingForm) { this.chattingForm.persistFor(sessionId, merged); return; }
     this.sessionDrafts.set(sessionId, merged);
     void putDraft(sessionId, merged);
   }

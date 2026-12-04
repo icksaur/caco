@@ -30,6 +30,7 @@ vi.mock('../../public/ts/message-streaming.js', () => ({
 }));
 vi.mock('../../public/ts/chat-draft-api.js', () => ({
   getDraft: seams.getDraft, putDraft: seams.putDraft, deleteDraft: seams.deleteDraft,
+  readDraft: () => Promise.resolve({ ok: true, text: '' }), DRAFT_CHANGED_EVENT: 'caco:draft-changed',
 }));
 vi.mock('../../public/ts/app-state.js', () => ({
   getActiveSessionId: seams.getActiveSessionId,

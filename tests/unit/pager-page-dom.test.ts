@@ -28,6 +28,10 @@ let posts: PostCall[] = [];
 let postReply: { status: number; error?: string } = { status: 200 };
 let parkPosts = false;
 let parkedPosts: Array<(r: unknown) => void> = [];
+/** The server draft store (/api/sessions/:id/draft), by session id. */
+let serverDrafts = new Map<string, string>();
+let draftCalls: Array<{ method: string; url: string; body?: string }> = [];
+let draftsDown = false;
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -41,8 +45,23 @@ function boot(): void {
   postReply = { status: 200 };
   parkPosts = false;
   parkedPosts = [];
+  serverDrafts = new Map();
+  draftCalls = [];
+  draftsDown = false;
 
   globalThis.fetch = ((url: string, opts?: { method?: string; body?: string }) => {
+    const draft = /^\/api\/sessions\/([^/]+)\/draft$/.exec(url);
+    if (draft) {
+      const id = decodeURIComponent(draft[1]);
+      const method = opts?.method ?? 'GET';
+      draftCalls.push({ method, url, ...(opts?.body !== undefined ? { body: opts.body } : {}) });
+      if (draftsDown) return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('') });
+      if (method === 'PUT') serverDrafts.set(id, opts!.body!);
+      if (method === 'DELETE') serverDrafts.delete(id);
+      const has = serverDrafts.has(id);
+      const status = method === 'GET' ? (has ? 200 : 404) : 204;
+      return Promise.resolve({ ok: status < 300, status, text: () => Promise.resolve(has ? serverDrafts.get(id)! : '') });
+    }
     if (opts?.method === 'POST') {
       posts.push({ url, body: JSON.parse(opts.body || '{}') as Record<string, unknown> });
       const ok = postReply.status >= 200 && postReply.status < 300;
@@ -226,16 +245,78 @@ describe('drafts survive anything the user did not do', () => {
     expect(sendBtn()!.hidden).toBe(true);
   });
 
-  it('drops the draft when the card is dismissed', async () => {
+  it('keeps the draft when the card is dismissed, since chat shares it', async () => {
     await deliver(view([entry()]));
-    await type('abandoned text');
+    await type('kept text');
     dismissBtn()!.click();
     await flush();
 
     await deliver(view([]));
     await deliver(view([entry()]));
 
-    expect(well()!.value).toBe('');
+    expect(well()!.value).toBe('kept text');
+  });
+});
+
+describe('the well shares the chat draft (/api/sessions/:id/draft)', () => {
+  const settle = (): Promise<void> => new Promise(r => setTimeout(r, 1100));
+
+  it('loads the saved draft into the well when the card first appears', async () => {
+    serverDrafts.set('s-1', 'typed in chat');
+    await deliver(view([entry()]));
+    await flush();
+    expect(well()!.value).toBe('typed in chat');
+    expect(sendBtn()!.hidden).toBe(false);
+  });
+
+  it('saves typing after a pause, and a whitespace-only well deletes it', async () => {
+    await deliver(view([entry()]));
+    await type('for chat too');
+    expect(serverDrafts.has('s-1')).toBe(false);
+    await settle();
+    expect(serverDrafts.get('s-1')).toBe('for chat too');
+
+    await type('   ');
+    await settle();
+    expect(serverDrafts.has('s-1')).toBe(false);
+  });
+
+  it('deletes the draft once the message is sent', async () => {
+    serverDrafts.set('s-1', 'send me');
+    await deliver(view([entry()]));
+    await flush();
+    sendBtn()!.click();
+    await flush();
+    expect(posts).toHaveLength(1);
+    expect(serverDrafts.has('s-1')).toBe(false);
+  });
+
+  it('adopts a newer draft from chat on focus, but never over unsaved typing', async () => {
+    serverDrafts.set('s-1', 'v1');
+    await deliver(view([entry()]));
+    await flush();
+    expect(well()!.value).toBe('v1');
+
+    serverDrafts.set('s-1', 'v2 from chat');
+    well()!.dispatchEvent(new Event('focus'));
+    await flush();
+    expect(well()!.value).toBe('v2 from chat');
+
+    await type('mine, not saved yet');
+    serverDrafts.set('s-1', 'v3 from chat');
+    well()!.dispatchEvent(new Event('focus'));
+    await flush();
+    expect(well()!.value).toBe('mine, not saved yet');
+  });
+
+  it('keeps the local text when the draft store is unreachable', async () => {
+    await deliver(view([entry()]));
+    await type('local only');
+    draftsDown = true;
+    await settle();
+    well()!.dispatchEvent(new Event('focus'));
+    await flush();
+    expect(well()!.value).toBe('local only');
   });
 });
 

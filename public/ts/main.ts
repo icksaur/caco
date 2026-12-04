@@ -36,6 +36,7 @@ import { initSafetyNoticeUi } from './safety-notice-ui.js';
 import { getPanelState } from './panel-state.js';
 import { bindPanelStateToDom, readPanelStateFromDom } from './panel-dom-binder.js';
 import { installPagerBridge } from './pager-bridge.js';
+import { readDraft, putDraft, deleteDraft, DRAFT_CHANGED_EVENT } from './chat-draft-api.js';
 import { initPortalFrame } from './portal-frame.js';
 import { setFrameActive, shownSessionId, onShownSessionChange } from './chat-seen.js';
 import { initStandaloneAttention } from './attention-standalone.js';
@@ -111,6 +112,8 @@ document.addEventListener('DOMContentLoaded', () => {
       allowed: (window as unknown as { CACO_PORTAL_ORIGINS?: string[] }).CACO_PORTAL_ORIGINS ?? [],
       fetchFn: (...args) => fetch(...args),
       humanHeaders,
+      drafts: { read: readDraft, put: putDraft, remove: deleteDraft },
+      onDraftWritten: sessionId => { window.dispatchEvent(new CustomEvent(DRAFT_CHANGED_EVENT, { detail: { sessionId } })); },
     });
   }
 

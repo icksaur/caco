@@ -22,7 +22,7 @@ styled to match `.option` metrics (full width, same padding, radius, font size) 
 it reads as one more item in the option stack.
 
 **Deliberately featureless.** No `#` path completion, no `/` commands, no image
-paste, no server-side draft persistence. It must NOT reuse
+paste. It must NOT reuse
 `chat-form-controller.ts` — that would pull the entire popup/router stack into a
 build-free page whose point is to stay out of the frontend bundle and coverage
 denominator. A textarea and a click handler is the whole mechanism.
@@ -81,9 +81,17 @@ server stops listing a session, and that is right for a *suppression*, which mus
 expire. A draft is not a suppression. A session that briefly goes busy from another
 client leaves `waiting` and returns with the same offer; pruning on absence would
 silently delete text the user is still writing, contradicting the invariant below.
-Drafts are cleared only on **successful send** or **dismiss** — the two moments the
-user has resolved that card — and the map is capped at the **20 most recently
-edited** entries so a long-lived tab cannot grow without bound.
+Drafts are cleared only on **successful send**, the moment the user has resolved
+that card, and the map is capped at the **20 most recently edited** entries so a
+long-lived tab cannot grow without bound.
+
+**The draft is the chat input's draft.** The well loads, saves (debounced 1 s) and,
+on send, deletes the session's server draft (`/api/sessions/:id/draft`; through the
+bridge in the portal), so text moves between the pager and chat. The map above is
+the local copy. A sync (first render, well focus, window focus, tab visible,
+pointer entering the page) adopts the server's text only while the local text
+equals the text last synced, so it never overwrites unsaved typing, and a failed
+read changes nothing. Dismiss keeps the draft: it is chat's draft too.
 
 **Send is the only send path — no Enter handler.** Mobile is the primary consumer
 and there Enter is a newline; a desktop-only Enter-to-send would be an invisible
@@ -103,7 +111,7 @@ destroy typing.
 ## Invariants
 
 - **Typing is never destroyed by anything the user did not do.** Only an explicit
-  send or dismiss clears a draft.
+  send clears a draft.
 - **No raw-HTML sink.** The new control reads `.value` and writes `textContent`,
   never `innerHTML`.
 - **Actions are bound to their card's session id by closure**, never re-read from

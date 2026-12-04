@@ -241,7 +241,118 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     if (!text) return;
     drafts[sessionId] = text;
     var keys = Object.keys(drafts);
-    if (keys.length > DRAFT_CAP) delete drafts[keys[0]];
+    if (keys.length > DRAFT_CAP) { delete synced[keys[0]]; delete drafts[keys[0]]; }
+  }
+
+  // The well shares the chat input's draft, stored on the session's own
+  // instance (/api/sessions/:id/draft), so typing here shows up in chat and the
+  // reverse. `drafts` above is the local copy; `synced` is the text last known
+  // to be on the server. The server's text replaces the local one only while
+  // they still match, so a sync can never overwrite typing not yet saved.
+  var DRAFT_DEBOUNCE_MS = 1000;
+  var DRAFT_MAX = 1000000;
+  var synced = Object.create(null);
+  var draftTimers = Object.create(null);
+  var draftQueues = Object.create(null);
+  var syncing = Object.create(null);
+
+  function norm(text) { return text && text.trim() ? text : ''; }
+
+  // Standalone requests for one session run in order, as chat-draft-api's do:
+  // a DELETE after a send must never be overtaken by an earlier PUT.
+  function queued(key, op) {
+    var prior = draftQueues[key] || Promise.resolve();
+    var next = prior.then(op, op);
+    draftQueues[key] = next;
+    next.then(function () { if (draftQueues[key] === next) delete draftQueues[key]; });
+    return next;
+  }
+
+  // Resolves { ok, text }; never rejects.
+  function draftIo(entry, op, text) {
+    if (bridge) {
+      if (!bridge.draft) return Promise.resolve({ ok: false, text: '' });
+      return bridge.draft(entry.key, op, text).then(
+        function (t) { return { ok: true, text: t || '' }; },
+        function () { return { ok: false, text: '' }; });
+    }
+    var url = '/api/sessions/' + encodeURIComponent(entry.sessionId) + '/draft';
+    return queued(keyOf(entry), function () {
+      var init = op === 'get' ? { method: 'GET' }
+        : op === 'put' ? { method: 'PUT', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text }
+        : { method: 'DELETE' };
+      return fetch(url, init).then(function (res) {
+        if (op !== 'get') return { ok: res.ok || (op === 'delete' && res.status === 404), text: '' };
+        if (res.status === 404) return { ok: true, text: '' };
+        if (!res.ok) return { ok: false, text: '' };
+        return res.text().then(function (t) { return { ok: true, text: t }; });
+      }).catch(function () { return { ok: false, text: '' }; });
+    });
+  }
+
+  function writeDraft(entry, text) {
+    var key = keyOf(entry);
+    text = norm(text);
+    if (text.length > DRAFT_MAX) return;
+    draftIo(entry, text ? 'put' : 'delete', text).then(function (r) {
+      if (r.ok) synced[key] = text;
+    });
+  }
+
+  function scheduleDraftWrite(entry, text) {
+    var key = keyOf(entry);
+    if (draftTimers[key]) clearTimeout(draftTimers[key]);
+    draftTimers[key] = setTimeout(function () {
+      delete draftTimers[key];
+      writeDraft(entry, text);
+    }, DRAFT_DEBOUNCE_MS);
+  }
+
+  // The message went out: the draft is spent here and in chat.
+  function discardDraft(entry) {
+    var key = keyOf(entry);
+    if (draftTimers[key]) { clearTimeout(draftTimers[key]); delete draftTimers[key]; }
+    clearDraft(key);
+    writeDraft(entry, '');
+  }
+
+  function isClean(key, local) {
+    if (draftTimers[key]) return false;
+    return synced[key] === undefined ? local === '' : local === synced[key];
+  }
+
+  function cardFor(key) {
+    var kids = boardEl.children;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].getAttribute && kids[i].getAttribute('data-session') === key) return kids[i];
+    }
+    return null;
+  }
+
+  // Adopt the server's draft (typed in chat, or before a refresh) unless this
+  // page holds edits the server has not seen.
+  function syncDraft(entry) {
+    var key = keyOf(entry);
+    var before = norm(drafts[key]);
+    if (syncing[key] || !isClean(key, before)) return;
+    syncing[key] = true;
+    draftIo(entry, 'get').then(function (r) {
+      delete syncing[key];
+      if (!r.ok) return;
+      if (norm(drafts[key]) !== before || !isClean(key, before)) return;
+      var text = norm(r.text);
+      synced[key] = text;
+      if (text === before) return;
+      setDraft(key, text);
+      var card = cardFor(key);
+      if (card && card.cacoAdoptDraft) card.cacoAdoptDraft(before, text);
+    });
+  }
+
+  function syncAll() {
+    ((lastView && lastView.waiting) || []).forEach(function (w) {
+      if (cardFor(keyOf(w))) syncDraft(w);
+    });
   }
 
   function clearDraft(sessionId) {
@@ -469,7 +580,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
           // The send makes the session busy, which bumps the version and wakes
           // the parked poll on its own; hide the card now so it cannot be
           // clicked twice in the gap.
-          clearDraft(keyOf(entry));
+          discardDraft(entry);
           card.remove();
         })
         .catch(function (err) {
@@ -544,9 +655,20 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
 
       well.addEventListener('input', function () {
         setDraft(keyOf(entry), well.value);
+        scheduleDraftWrite(entry, well.value);
         syncSend();
         grow();
       });
+      well.addEventListener('focus', function () { syncDraft(entry); });
+
+      // A sync found newer text on the server; take it only if the well still
+      // shows what the sync started from.
+      card.cacoAdoptDraft = function (before, text) {
+        if (norm(well.value) !== before) return;
+        well.value = text;
+        syncSend();
+        grow();
+      };
 
       // Staging goes through the SAME path as typing — draft map, Send
       // visibility, auto-grow — so a staged option is indistinguishable from
@@ -557,6 +679,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
       stage = function (optionText) {
         well.value = optionText;
         setDraft(keyOf(entry), optionText);
+        scheduleDraftWrite(entry, optionText);
         syncSend();
         grow();
         well.focus();
@@ -586,7 +709,8 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
       dismissAt(entry)
         .then(function () {
           // The dismissal bumps the version, so the parked poll refreshes itself.
-          clearDraft(keyOf(entry));
+          // The draft stays: it is the chat input's too, and dismissing an
+          // offer is not discarding what the user wrote.
           card.remove();
         })
         .catch(function (err) {
@@ -599,6 +723,9 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     foot.appendChild(send);
     card.appendChild(foot);
     card.appendChild(msg);
+
+    // First sight of this session's card on this page: fetch its shared draft.
+    if (card.cacoAdoptDraft && synced[keyOf(entry)] === undefined) syncDraft(entry);
 
     return card;
   }
@@ -811,6 +938,17 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) applyHeld();
+    else syncAll();
+  });
+  // Coming back from the chat view: pick up drafts edited there. Pointer entry
+  // covers the portal, where switching views neither focuses nor reveals this frame.
+  var lastPointerSync = 0;
+  window.addEventListener('focus', syncAll);
+  document.documentElement.addEventListener('pointerenter', function () {
+    var now = Date.now();
+    if (now - lastPointerSync < 2000) return;
+    lastPointerSync = now;
+    syncAll();
   });
 
   var polling = false;

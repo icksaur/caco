@@ -60,6 +60,26 @@ export function getDraft(sessionId: string | null): Promise<string | null> {
   });
 }
 
+/** GET the draft, telling "no draft" (ok, '') apart from a failed read
+ *  (not ok), so a caller syncing with the server never mistakes an
+ *  outage for a deleted draft. */
+export function readDraft(sessionId: string | null): Promise<{ ok: boolean; text: string }> {
+  return enqueue(sessionId, async () => {
+    try {
+      const res = await fetch(urlFor(sessionId), { method: 'GET' });
+      if (res.status === 404) return { ok: true, text: '' };
+      if (!res.ok) return { ok: false, text: '' };
+      return { ok: true, text: await res.text() };
+    } catch {
+      return { ok: false, text: '' };
+    }
+  });
+}
+
+/** Fired on window after this page wrote a draft outside the chat form
+ *  (the portal pager bridge), so the form can adopt it. */
+export const DRAFT_CHANGED_EVENT = 'caco:draft-changed';
+
 /** PUT the draft. Returns true on success, false on 4xx/5xx/error.
  *  Body cap (413) is enforced by the server; callers should also
  *  skip the PUT when the local text exceeds 1 MiB to avoid the

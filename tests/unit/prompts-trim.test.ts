@@ -82,6 +82,35 @@ describe('the Response Actions section (spec-offer-todos A7)', () => {
     expect(s).toMatch(/at most 3/);
   });
 
+  const todoParagraph = async (): Promise<string> =>
+    (await section()).split(/\n\s*\n/).find(p => p.trim().startsWith('A line starting with `todo:`'))!;
+
+  it('keeps the todo paragraph at or under 120 words (A12)', async () => {
+    expect((await todoParagraph()).trim().split(/\s+/).length).toBeLessThanOrEqual(120);
+  });
+
+  it('states the hardening rules (A13)', async () => {
+    const p = (await todoParagraph()).replace(/\s+/g, ' ');
+    for (const phrase of [
+      'If a tap could get you to do it, make it a button',
+      'only reads and quiet, reversible steps',
+      'anything others will see or be notified of is a button',
+      'from another session',
+      'put the full draft text in your reply',
+      'a known pattern and an ID you have seen',
+      'One current step per todo',
+    ]) expect(p).toContain(phrase);
+    const example = /```caco-actions\n([\s\S]*?)\n```/.exec(await section())![1];
+    expect(example).toMatch(/^todo: .*https:\/\/\S+\/pullrequest\/\d+$/m);
+    expect(example.split('\n')).toContain('Done, set autocomplete');
+  });
+
+  it('the response-actions doc carries the full rules (A12)', async () => {
+    const fs = await import('fs');
+    const doc = fs.readFileSync(new URL('../../docs/spec-response-actions.md', import.meta.url), 'utf8');
+    for (const h of ['The tap test', 'Draft text in the reply', '**Links.**', 'One current step per todo']) expect(doc).toContain(h);
+  });
+
   it('shows an example block with two plain lines and one todo: line with a URL', async () => {
     const s = await section();
     const example = /```caco-actions\n([\s\S]*?)\n```/.exec(s);

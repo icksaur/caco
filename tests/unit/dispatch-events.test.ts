@@ -367,7 +367,7 @@ describe('applyDispatchEventEffects', () => {
       it('a todo-only block is an offer: stamps and bumps; an identical re-issue does not (spec-offer-todos A2)', () => {
         const v0 = activityVersion.version;
         const meta = reoffer({}, ['todo: Approve PR 5938']);
-        expect(meta.responseOptions).toEqual(['todo: Approve PR 5938']);
+        expect(meta.responseOptions).toEqual(['todo: Approve PR 5938', 'Done, continue']);
         expect(meta.responseOptionsAt).toBeDefined();
         expect(activityVersion.version).toBe(v0 + 1);
 

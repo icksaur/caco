@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractActionOptions, normalizeOptions, isTodoOption, MAX_OPTION_LENGTH, MAX_TODOS } from '../../src/offer-action-parse.js';
+import { extractActionOptions, normalizeOptions, isTodoOption, MAX_OPTION_LENGTH, MAX_TODOS, DONE_BUTTON } from '../../src/offer-action-parse.js';
 
 const block = (lines: string[]) => '```caco-actions\n' + lines.join('\n') + '\n```';
 
@@ -105,8 +105,17 @@ describe('offer todos (spec-offer-todos A1)', () => {
     expect(out).toEqual(['todo: t1', 'todo: t2', 'todo: t3', 'b1', 'b2', 'b3', 'b4']);
   });
 
-  it('a todo-only block is kept', () => {
-    expect(extractActionOptions(block(['todo: Approve PR 1']))).toEqual(['todo: Approve PR 1']);
+  it('a todo-only block is kept, with the Done backstop added (A11)', () => {
+    expect(extractActionOptions(block(['todo: Approve PR 1']))).toEqual(['todo: Approve PR 1', DONE_BUTTON]);
+  });
+
+  it('the backstop fires when every button was dropped, and never doubles (A11)', () => {
+    const dropped = extractActionOptions(block(['todo: Sign in', '{"label": "bad\\u0007"}']));
+    expect(dropped).toEqual(['todo: Sign in', 'Done, continue']);
+    expect(extractActionOptions(block(['todo: Sign in', 'Done, continue']))).toEqual(['todo: Sign in', 'Done, continue']);
+    expect(extractActionOptions(block(['todo: Sign in', 'Check build']))).toEqual(['todo: Sign in', 'Check build']);
+    expect(extractActionOptions(block(['todo: Approve PR 1']))).toEqual(extractActionOptions(block(['todo: Approve PR 1'])));
+    expect(normalizeOptions([])).toEqual([]);
   });
 
   it('truncates todo lines at the same 200-char cap', () => {

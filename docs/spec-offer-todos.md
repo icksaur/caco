@@ -168,68 +168,76 @@ a URL, so the model copies plain lines rather than inventing a structure.
 
 ### Hardening (amendment, Dec 2026)
 
-**Evidence.** In 32 recent sessions on the laptop there were 14 real `todo:` lines.
-Only one had a URL. About half were not the user's job: re-queuing a build (3), a
-Teams ping or "ask X to reassign" (3) that a tapped send could do, telling another
-session something (a delegate call), creating a draft PR, and "refresh the pager"
-(a UI chore). The good ones were truly human: proof of presence on a PR, uploading
-a passport to a vendor portal, renewing access. One live offer held only a todo, so
-the pager card had no one-tap way to say it was done.
+**Evidence.** A survey of 32 recent sessions found 14 real `todo:` lines: only one had
+a URL, and about half were work the session could do itself or offer as a tap.
 
 **Decision: harden the prompt plus a small parser backstop, not an MCP tool.** A
 tool would not improve the judgment of what is the user's job (that comes from the
 description either way), would be hidden in other apps that open the session, and
 could be deferred. The `caco-actions` block keeps rendering as plain text elsewhere.
 
-**Prompt changes.** The rules below are the full reference and live in
+**Prompt.** The Response Actions section is in every session's prompt on every turn,
+so its `todo:` paragraph stays at or under 120 words. The full rules below go in
 `docs/spec-response-actions.md`, which sessions can read through `caco_docs`. The
-Response Actions section is in every session's prompt on every turn, so its `todo:`
-paragraph stays short: the tap test, the link rule, one human step per todo, and one
-example. Target text (about 90 words):
+paragraph applies to every session kind: agent sessions and herd children are not
+on the pager, but their offers still show in chat when the user opens them.
 
-> A `todo:` line is a task only the user can do. If a tap could get you to do it,
-> make it a button instead; if unsure, try it first, unless it contacts someone.
-> Messages to people are always buttons, with the message text in your reply.
-> Include the full https link to the exact page; never guess or build a URL, name the
-> page instead. One human step per todo, for now only: future or conditional steps go
-> in prose. Example: `todo: Do proof of presence on PR 5968430 at <url>` plus the
-> button `Done, set autocomplete`.
+Paragraph (as built in `src/prompts.ts`):
+
+> A line starting with `todo:` is not a button: it is a task only the user can do
+> (identity checks, sign-in, a portal with no tool), at most 3. If a tap could get
+> you to do it, make it a button. If unsure, try it first, but only reads and quiet,
+> reversible steps; anything others will see or be notified of is a button. For
+> messages to people, or requests from another session, put the full draft text in
+> your reply. Link the exact page by full https URL; build one only from a known
+> pattern and an ID you have seen, otherwise name the page. One current step per
+> todo; future or conditional steps go in prose.
+
+The example block above it uses a real-looking URL (so `<url>` is never copied) and
+pairs the human step with a button for the rest:
+
+````
+```caco-actions
+todo: Do proof of presence on PR 5968430 at https://dev.azure.com/org/project/_git/repo/pullrequest/5968430
+Done, set autocomplete
+Check the build again instead
+```
+````
 
 Full rules:
 
-1. **The tap test.** "If a tap could get you to do it, it is a button, not a todo."
-   **Try first, only for work that contacts no one:** if unsure whether you can do
-   something that sends nothing to a person (re-queue a build, create a PR, look
-   something up), try it. Anything that contacts a person (Teams, mail, PR comments,
-   ICM posts) is never tried unasked: it is a button, and the message text must be
-   in the reply so the tap sends something the user has read. Button-worthy:
-   sending a message, re-queuing a build, creating a PR, delegating to another
-   session, anything you have a tool for. Truly human: presence or identity checks,
-   sign-in and access requests, portals you have no tool for, in-person
-   conversations. Never a todo: refreshing or reloading Caco.
-2. **A link to the exact page, never a guessed one.** Every todo includes the full
-   https URL of the exact place the user acts (the PR, the portal page); look it up
-   if you can. Never guess or construct a URL. If you cannot find the page, name it
-   instead (the portal, or the email by sender and date) and say the link was not
-   found. A wrong link is worse than none.
-3. **One imperative per todo, and only for now.** No "once X, then Y". A future or
-   conditional step is not a todo yet: it goes in the prose or a later wake. When
-   the human step is followed by work you can do, pair them: the todo for the
-   human step plus a button for the rest, as in the prompt example:
-   `todo: Do proof of presence on PR 5968430 at <url>` with the button
-   `Done, set autocomplete`.
-4. Keep the existing "add a Done button" guidance; the parser now backstops it.
+1. **The tap test.** If a tap could get the session to do it, it is a button, not a
+   todo. **Try first** only for reads and quiet, reversible steps (look something
+   up, re-queue a build). Anything others will see or be notified of (Teams, mail,
+   PR creation, which notifies reviewers, PR comments or votes, ICM posts, closing
+   someone else's work item) is never tried unasked: it is a button. Truly human:
+   presence or identity checks, sign-in and access requests, portals with no tool,
+   in-person conversations. Never a todo: refreshing or reloading Caco.
+2. **Draft text in the reply.** A button that sends a message to a person needs the
+   full message text in the reply, so the tap sends something the user has read.
+   When the request came from another session (a delegate or peer turn), that
+   session cannot tap buttons: put the draft text in the reply so it can relay it.
+3. **Links.** Every todo includes the full https URL of the exact page the user
+   acts on. A URL may be built only from a known pattern plus an ID the session has
+   seen (an ADO PR or work item link); never invent a path. If there is no such
+   URL, name the page (the portal, or the email by sender and date) instead.
+4. **One current step per todo.** No "once X, then Y". A future or conditional
+   step is not a todo yet: it goes in prose or a later wake.
 
-**Parser changes** (`src/offer-action-parse.ts`, applied after caps):
+**Parser backstop** (`normalizeOptions` in `src/offer-action-parse.ts`):
 
-- **Synthesized Done button.** When a block has at least one todo and no buttons,
-  append the fixed button `Done, continue`. The session knows its own todos, the
-  text is short on the pager, and it is constant, so `sameOffer` is stable across
-  re-issues. It is stored in `responseOptions` like any button, so older clients,
-  the pager and peers all show it.
-- **No measurement log.** Nobody reads a log line, so none is added. Whether the
-  prompt works is checked the way the evidence above was gathered: sample real
-  `todo:` lines from session history again after about a month.
+- After JSON recovery, control-character drops, trimming and caps, if at least one
+  todo survives and no button does, append the fixed button `Done, continue`. A
+  block whose buttons were all dropped therefore still gets it. A model-written
+  `Done, continue` is itself a surviving button, so it is never doubled.
+- The text is constant, so `sameOffer` is stable across re-issues, and the 4-button
+  cap cannot be exceeded (the backstop runs only with zero buttons). It is stored in
+  `responseOptions` like any button, so older clients, the pager and peers show it.
+  It is subject to the usual muted state, which keeps buttons stageable.
+- It applies to offers parsed from now on. Offers already stored are not rewritten.
+
+**Evaluation.** No log line is added. The prompt is evaluated by re-sampling real
+`todo:` lines from session history after about a month, as the evidence was gathered.
 
 ## Invariants
 
@@ -238,7 +246,8 @@ Full rules:
 - I2. Todos and buttons share one stored list and one offer lifecycle.
 - I3. A block with only todos is an offer (the session is waiting on the user).
 - I4. The displayed todo text is the line as written, `todo:` included.
-- I5. A stored offer that contains a todo always contains at least one button.
+- I5. An offer parsed after the hardening change that contains a todo always
+  contains at least one button.
 
 ## Considerations
 
@@ -293,14 +302,18 @@ Full rules:
   pager fails closed (todos as text) when the helper global is missing; a stale card
   removes todo links.
 - A11. Unit (parse): a todo-only block stores the todos plus exactly one
-  `Done, continue` button; a block with any button gets none; re-parsing the same
-  block yields the same list (no new offer).
-- A12. Unit (prompt): the `todo:` paragraph of Response Actions stays at or under
-  about 120 words, and `docs/spec-response-actions.md` carries the full rules.
-- A13. Unit (prompt): the todo paragraph contains the tap test, "try first" limited
-  to work that contacts no one, messages to people as buttons with the text in the
-  reply, the exact-page and never-guess URL rules, the one-step and
-  no-future-steps rule, and the presence-plus-button example.
+  `Done, continue` button; so does a block whose only buttons were dropped (a JSON
+  label with a control character); a block with any surviving button gets none,
+  including one that already has `Done, continue`; re-parsing yields the same list.
+- A12. Unit (prompt): the paragraph starting "A line starting with `todo:`" has at
+  most 120 words (whitespace split), and `docs/spec-response-actions.md` contains
+  the four full rules.
+- A13. Unit (prompt): the paragraph contains these exact phrases: "If a tap could
+  get you to do it, make it a button", "only reads and quiet, reversible steps",
+  "anything others will see or be notified of is a button", "from another
+  session", "put the full draft text in your reply", "a known pattern and an ID
+  you have seen", "One current step per todo"; the example block has a todo line
+  with an https PR URL and the button `Done, set autocomplete`.
 
 ## Plan
 

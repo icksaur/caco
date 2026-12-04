@@ -44,9 +44,31 @@ Done approving, continue the rollout
   todos first, then the buttons, each in its original order, so moving a todo past
   a button is not a new offer.
 - A block with only todos is still an offer: the session shows on the pager as
-  waiting on the user.
+  waiting on the user. When todos survive parsing and no button does, the parser
+  adds the fixed button `Done, continue`.
 - Previews (pager card summary, notification text) show the first button, else the
   first todo.
+
+### When to use a todo
+
+1. **The tap test.** If a tap could get the session to do it, it is a button, not a
+   todo. Try first only for reads and quiet, reversible steps (look something up,
+   re-queue a build). Anything others will see or be notified of (Teams, mail, PR
+   creation, PR comments or votes, ICM posts, closing someone else's work item) is
+   never tried unasked: it is a button. Truly human: presence or identity checks,
+   sign-in and access requests, portals with no tool, in-person conversations.
+   Never a todo: refreshing or reloading Caco.
+2. **Draft text in the reply.** A button that sends a message to a person needs the
+   full message text in the reply, so the tap sends something the user has read.
+   When the request came from another session, that session cannot tap buttons, so
+   the draft text goes in the reply for it to relay.
+3. **Links.** Every todo includes the full https URL of the exact page the user acts
+   on. Build a URL only from a known pattern plus an ID you have seen (an ADO PR or
+   work item link); never invent a path. Otherwise name the page (the portal, or the
+   email by sender and date).
+4. **One current step per todo.** No "once X, then Y". A future or conditional step
+   goes in prose or a later wake. Pair a human step with a button for the rest, for
+   example a proof-of-presence todo plus the button `Done, set autocomplete`.
 
 ### Links in todo lines
 

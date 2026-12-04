@@ -18,6 +18,8 @@
 export const MAX_OPTIONS = 4;
 export const MAX_TODOS = 3;
 export const MAX_OPTION_LENGTH = 200;
+/** Added when todos survive and no button does (spec-offer-todos, hardening). */
+export const DONE_BUTTON = 'Done, continue';
 
 /** A line the user must do personally; shown as text, never sent (spec-offer-todos). */
 export function isTodoOption(line: string): boolean {
@@ -28,7 +30,8 @@ export function isTodoOption(line: string): boolean {
  * Trim, drop blanks, truncate each to MAX_OPTION_LENGTH, then cap todos to
  * MAX_TODOS and buttons to MAX_OPTIONS separately. The result is canonical:
  * todos first, then buttons, each kind in its original order, so moving a todo
- * past a button is not a different offer.
+ * past a button is not a different offer. Todos with no surviving button get
+ * the fixed DONE_BUTTON, so the user always has a one-tap way to report done.
  */
 export function normalizeOptions(raw: string[]): string[] {
   const lines = raw
@@ -37,6 +40,7 @@ export function normalizeOptions(raw: string[]): string[] {
     .map(o => (o.length > MAX_OPTION_LENGTH ? o.slice(0, MAX_OPTION_LENGTH) : o));
   const todos = lines.filter(isTodoOption).slice(0, MAX_TODOS);
   const buttons = lines.filter(o => !isTodoOption(o)).slice(0, MAX_OPTIONS);
+  if (todos.length > 0 && buttons.length === 0) buttons.push(DONE_BUTTON);
   return [...todos, ...buttons];
 }
 

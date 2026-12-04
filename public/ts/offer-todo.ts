@@ -12,7 +12,7 @@ const MAX_OPTION_LENGTH = 200;
 
 /** A line the user must do personally; shown as text, never sent. */
 export function isTodoOption(line: string): boolean {
-  return /^todo:/i.test(line.trim());
+  return /^todo(?:\s+[\w-]+)?\s*:/i.test(line.trim());
 }
 
 /** The line a preview shows: the first button, else the first todo. */

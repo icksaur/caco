@@ -25,7 +25,8 @@ list view.
 ### Syntax
 
 A line in a `caco-actions` block whose text starts with `todo:` (case-insensitive,
-after trimming) is a todo. Every other line is an action button, as today.
+after trimming) is a todo. One word may sit between `todo` and the colon
+(`todo Monday:`), since models write that. Every other line is an action button.
 
 ````
 ```caco-actions
@@ -51,7 +52,7 @@ predicate:
 ```ts
 /** A line the user must do personally; shown as text, never sent. */
 export function isTodoOption(line: string): boolean {
-  return /^todo:/i.test(line.trim());
+  return /^todo(?:\s+[\w-]+)?\s*:/i.test(line.trim());
 }
 ```
 

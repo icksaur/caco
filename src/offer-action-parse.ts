@@ -23,7 +23,7 @@ export const DONE_BUTTON = 'Done, continue';
 
 /** A line the user must do personally; shown as text, never sent (spec-offer-todos). */
 export function isTodoOption(line: string): boolean {
-  return /^todo:/i.test(line.trim());
+  return /^todo(?:\s+[\w-]+)?\s*:/i.test(line.trim());
 }
 
 /**

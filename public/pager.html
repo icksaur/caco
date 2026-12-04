@@ -189,7 +189,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
   function isTodo(line) {
     var f = window.cacoPagerFilter;
     if (f && f.isTodoOption) return f.isTodoOption(line);
-    return /^todo:/i.test(String(line).trim());
+    return /^todo(?:\s+[\w-]+)?\s*:/i.test(String(line).trim());
   }
 
   function previewOption(options) {

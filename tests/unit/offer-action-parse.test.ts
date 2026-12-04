@@ -93,6 +93,14 @@ describe('offer todos (spec-offer-todos A1)', () => {
     expect(isTodoOption('')).toBe(false);
   });
 
+  it('isTodoOption accepts one word between todo and the colon', () => {
+    expect(isTodoOption('todo Monday: renew access')).toBe(true);
+    expect(isTodoOption('TODO first-thing: sign in')).toBe(true);
+    expect(isTodoOption('todo : spaced')).toBe(true);
+    expect(isTodoOption('todo on Monday: two words')).toBe(false);
+    expect(isTodoOption('todo approve it, then: continue')).toBe(false);
+  });
+
   it('keeps todos with the prefix, todos first then buttons, each in order', () => {
     const out = extractActionOptions(block(['Continue', 'todo: Approve PR 1', 'Check build', 'TODO: Sign in']));
     expect(out).toEqual(['todo: Approve PR 1', 'TODO: Sign in', 'Continue', 'Check build']);

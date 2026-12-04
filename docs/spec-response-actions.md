@@ -28,7 +28,8 @@ Show the git diff
 
 ### Todo lines
 
-A line starting with `todo:` (case-insensitive, after trimming) is a task the user
+A line starting with `todo:` (case-insensitive, after trimming; one word may sit
+before the colon, as in `todo Monday:`) is a task the user
 must do personally (approve a PR, sign in, change a production setting). It is shown
 as a note above the buttons with a fixed 📋 emoji, keeps its `todo:` prefix, is never
 a button, and is never staged or sent. See `docs/spec-offer-todos.md`.

@@ -196,7 +196,7 @@ Body: any JSON object. Replaces the entire document. Returns 403 for reserved na
 
 **GET /api/sessions/:id/draft** - Get chat input draft
 
-Returns the persisted chat input draft as `text/plain; charset=utf-8`. 404 if the session directory or draft file is missing.
+Returns the persisted chat input draft as `text/plain; charset=utf-8`. 204 (no body) when there is no draft.
 
 **PUT /api/sessions/:id/draft** - Write chat input draft
 
@@ -208,7 +208,7 @@ Returns 204 on success or already-absent, 404 if the session directory does not 
 
 **GET /api/draft/newchat** - Get pre-session new-chat draft
 
-Returns the global new-chat textarea draft as `text/plain`. 404 if absent. Stored at `~/.caco/drafts/newchat.txt`.
+Returns the global new-chat textarea draft as `text/plain`. 204 if absent. Stored at `~/.caco/drafts/newchat.txt`.
 
 **PUT /api/draft/newchat** - Write pre-session new-chat draft
 

@@ -41,13 +41,13 @@ function enqueue<T>(sessionId: string | null, op: () => Promise<T>): Promise<T> 
   return next;
 }
 
-/** GET the draft. Returns the body text, or null on 404, or null on
- *  network/parse error. */
+/** GET the draft. Returns the body text, or null when there is none (204, or
+ *  404 from an older server), or null on network/parse error. */
 export function getDraft(sessionId: string | null): Promise<string | null> {
   return enqueue(sessionId, async () => {
     try {
       const res = await fetch(urlFor(sessionId), { method: 'GET' });
-      if (res.status === 404) return null;
+      if (res.status === 404 || res.status === 204) return null;
       if (!res.ok) {
         console.warn('[chat-draft] GET failed', res.status);
         return null;
@@ -67,7 +67,7 @@ export function readDraft(sessionId: string | null): Promise<{ ok: boolean; text
   return enqueue(sessionId, async () => {
     try {
       const res = await fetch(urlFor(sessionId), { method: 'GET' });
-      if (res.status === 404) return { ok: true, text: '' };
+      if (res.status === 404 || res.status === 204) return { ok: true, text: '' };
       if (!res.ok) return { ok: false, text: '' };
       return { ok: true, text: await res.text() };
     } catch {

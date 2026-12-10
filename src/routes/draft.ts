@@ -19,7 +19,7 @@ const DRAFT_TEXT_PARSER = express.text({ type: 'text/plain', limit: '1mb' });
 
 router.get('/draft/newchat', (_req: Request, res: Response) => {
   const text = getNewChatDraft();
-  if (text === null) { res.status(404).end(); return; }
+  if (text === null) { res.status(204).end(); return; }
   res.type('text/plain; charset=utf-8').send(text);
 });
 

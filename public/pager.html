@@ -283,7 +283,7 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
         : { method: 'DELETE' };
       return fetch(url, init).then(function (res) {
         if (op !== 'get') return { ok: res.ok || (op === 'delete' && res.status === 404), text: '' };
-        if (res.status === 404) return { ok: true, text: '' };
+        if (res.status === 404 || res.status === 204) return { ok: true, text: '' };
         if (!res.ok) return { ok: false, text: '' };
         return res.text().then(function (t) { return { ok: true, text: t }; });
       }).catch(function () { return { ok: false, text: '' }; });

@@ -502,9 +502,9 @@ describe('sessions route harness', () => {
     expect(state.dataBySession.get(knownId)?.get('new_name')).toEqual({ ok: true });
   });
 
-  it('gets, writes, deletes, and 404s session drafts', async () => {
+  it('gets, writes, deletes, and 404s session drafts; no draft is 204', async () => {
     expect(await (await request('/sessions/known/draft')).text()).toBe('draft text');
-    expect((await request('/sessions/missing/draft')).status).toBe(404);
+    expect((await request('/sessions/missing/draft')).status).toBe(204);
     expect((await request('/sessions/known/draft', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'new draft' })).status).toBe(204);
     expect(state.drafts.get(knownId)).toBe('new draft');
     expect((await request('/sessions/missing/draft', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' })).status).toBe(404);

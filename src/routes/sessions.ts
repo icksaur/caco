@@ -1092,7 +1092,8 @@ const DRAFT_TEXT_PARSER = express.text({ type: 'text/plain', limit: '1mb' });
 router.get('/sessions/:sessionId/draft', (req: Request, res: Response) => {
   const sessionId = req.params.sessionId as string;
   const text = getSessionDraft(sessionId);
-  if (text === null) { res.status(404).end(); return; }
+  // No draft is a normal answer, not an error: 204 keeps it out of the browser console.
+  if (text === null) { res.status(204).end(); return; }
   res.type('text/plain; charset=utf-8').send(text);
 });
 

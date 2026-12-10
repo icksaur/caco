@@ -294,3 +294,38 @@ describe('SessionManager auto-defer LATCH (spec-auto-defer-latch)', () => {
     expect([...getAutoDeferred()]).toEqual([]); // no SET on a warm seam
   });
 });
+
+describe('tool pins win over every defer (spec-tool-pins A3)', () => {
+  async function withPins(keys: string[]) {
+    const { _resetToolPinsForTest } = await import('../../src/tool-pin-store.js');
+    _resetToolPinsForTest();
+    fsMock.readFileSync.mockImplementation(((path: string) => {
+      if (String(path).endsWith('pinned-tools.json')) return JSON.stringify(keys);
+      throw new Error('no file');
+    }) as never);
+  }
+
+  it('create() leaves a pinned auto-deferred key loaded, but never a policy builtin', async () => {
+    registry.learned = [MCP_A, MCP_B];
+    await withPins([MCP_B, 'builtin:powershell']);
+    const mgr = await makeManager();
+    mgr.sharedClient = sdk.fakeClient;
+    await mgr.create('/tmp/pin', { model: 'gpt-5.5', toolFactory: () => [], excludedTools: ['builtin:powershell'] });
+    const seeded = (sdk.fakeClient.createSession.mock.calls.at(-1) as unknown as [{ excludedTools: string[] }])[0].excludedTools;
+    expect(seeded).toContain(MCP_A);
+    expect(seeded).not.toContain(MCP_B);
+    expect(seeded).toContain('builtin:powershell');
+  });
+
+  it('a live server defer skips the pinned key in an active session', async () => {
+    registry.serverKeys = [MCP_A, MCP_B];
+    await withPins([MCP_B]);
+    const mgr = await makeManager();
+    const update = vi.fn(async () => ({ success: true }));
+    const active = { session: { rpc: { options: { update } } }, excludedTools: [] as string[] };
+    (mgr as unknown as { activeSessions: Map<string, unknown> }).activeSessions.set('s1', active);
+    await mgr.setServerDeferred('github-mcp-server', true);
+    expect(active.excludedTools).toContain(MCP_A);
+    expect(active.excludedTools).not.toContain(MCP_B);
+  });
+});

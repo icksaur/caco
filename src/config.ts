@@ -74,6 +74,11 @@ export const RESUME_PROMPT = 'Caco server restarted. If you are seeing this, the
 export const WAKE_WINDOW_DEFAULT = 'Mon-Fri 07:00-19:00';
 export const WAKE_WINDOW = process.env.CACO_WAKE_WINDOW || WAKE_WINDOW_DEFAULT;
 
+// Tool pins (spec-tool-pins): suggest pinning tools re-enabled more than this many
+// times in the last four weeks, at most this many at once.
+export const PIN_HINT_MIN = 20;
+export const PIN_HINT_COUNT = 3;
+
 // Instance identity (spec-session-overview): display-name override for ~/.caco/instance.json.
 export const INSTANCE_NAME_OVERRIDE = process.env.CACO_INSTANCE_NAME?.trim() || undefined;
 

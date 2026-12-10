@@ -45,6 +45,13 @@ import { refineEnableableKeys, type ServerInventory, type KeyOrigin } from './mc
 import { excludedBuiltinNames, isDeferEligibleCacoEntry, isDeferEligibleBuiltin } from './tool-registry.js';
 import { getDeferredServers, setServerDeferred } from './manual-defer-store.js';
 import { getAutoDeferred, addAutoDeferred, removeAutoDeferred } from './auto-defer-store.js';
+import { getPinnedTools, withoutPinned } from './tool-pin-store.js';
+import { recordEnables } from './tool-enable-stats.js';
+
+/** Policy-disabled builtins: a pin never un-excludes these (spec-tool-pins I1). */
+function policyKeys(): ReadonlySet<string> {
+  return new Set<string>(excludedBuiltinNames());
+}
 import { getNowActiveSeconds, getLastUsedActiveSeconds, stampToolUsage, DEFER_STALE_THRESHOLD_ACTIVE_SECONDS, COLD_RESUME_STALE_MS } from './tool-usage-store.js';
 import { getToolsUsed, setDeferredDefsProvider, recordCompaction } from './session-throughput.js';
 import { computeDeferredReminder, clearDeferredReminder } from './deferred-reminder-store.js';
@@ -1099,11 +1106,11 @@ export class SessionManager {
     // new-session auto-defer (Phase C3). A brand-new session has no prompt-cache prefix,
     // so applying the system-wide staleness verdict here is free — this is why a
     // short-lived process that never goes cold still gets lean sessions.
-    const seededExclusions = [...new Set<string>([
+    const seededExclusions = withoutPinned([...new Set<string>([
       ...(config.excludedTools ?? []),
       ...this.manualDeferredKeys(),
       ...this.computeNewSessionAutoDefer(),
-    ])];
+    ])], policyKeys());
     
     let session: CopilotSessionInstance;
     try {
@@ -1594,11 +1601,11 @@ export class SessionManager {
     // ONLY on a genuinely cold resume (see computeColdResumeAutoDefer) — free because the
     // provider prefix cache is already evicted — and never on a warm recreate/model-switch.
     const autoDeferred = this.computeColdResumeAutoDefer(sessionId, config);
-    const seededExclusions = [...new Set<string>([
+    const seededExclusions = withoutPinned([...new Set<string>([
       ...(config.excludedTools ?? []),
       ...this.manualDeferredKeys(),
       ...autoDeferred,
-    ])];
+    ])], policyKeys());
     const resumeArgs = {
       streaming: true,
       tools,
@@ -3615,10 +3622,12 @@ export class SessionManager {
     }
     let affected = 0;
     const failedSessions: string[] = [];
+    // A pinned tool stays loaded even when its server is deferred (spec-tool-pins).
+    const pins = getPinnedTools();
     for (const [sessionId, active] of this.activeSessions) {
       const current = new Set<ToolKey>((active.excludedTools ?? []) as ToolKey[]);
       const before = current.size;
-      if (deferred) for (const k of serverKeys) current.add(k);
+      if (deferred) for (const k of serverKeys) { if (!pins.has(k)) current.add(k); }
       else for (const k of current) if (keySet.has(k)) current.delete(k);
       if (current.size === before) continue; // no change for this session
       const applied = await this.setExcludedToolsLive(sessionId, [...current]);
@@ -3637,10 +3646,11 @@ export class SessionManager {
    * in one assistant message compose instead of clobbering each other (each computes from
    * the latest stored set inside the lock). Returns a structured result for the tool.
    */
-  async enableTools(sessionId: string, names: string[]): Promise<
+  async enableTools(sessionId: string, names: string[], opts: { continueAfter?: boolean } = {}): Promise<
     | { ok: true; enabled: ToolKey[]; alreadyEnabled: ToolKey[]; phantom: string[]; phantomReasons?: EnableFailure[] }
     | { ok: false; error: string; relistable: boolean }
   > {
+    const continueAfter = opts.continueAfter ?? true;
     // Per-session mutex: chain onto any in-flight reveal so the read-modify-write of
     // excludedTools is atomic across concurrent calls (spec monotonic-within-warm).
     const prior = this.revealLocks.get(sessionId) ?? Promise.resolve();
@@ -3650,8 +3660,11 @@ export class SessionManager {
       const result = await run;
       // Record a successful reveal so the idle hook can auto-continue this dispatch
       // in a fresh one where the tools are present (spec-enable-tools-autocontinue).
-      if (result.ok && result.enabled.length > 0) {
+      // A pin (spec-tool-pins) has no tool-call turn to continue, so it skips this,
+      // and it is not a re-enable, so it is not counted.
+      if (continueAfter && result.ok && result.enabled.length > 0) {
         this.addPendingTools(sessionId, result.enabled.map(k => k as string));
+        recordEnables(result.enabled.map(k => k as string));
       }
       return result;
     } finally {

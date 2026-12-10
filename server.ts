@@ -36,7 +36,7 @@ import { createSurfaceTools } from './src/surface-tools.js';
 import { createBrowserTools } from './src/browser-tools.js';
 import { createToolRevealTool } from './src/tool-reveal-tool.js';
 import type { SessionIdRef, ToolFactory } from './src/types.js';
-import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes, costBreakerRoutes } from './src/routes/index.js';
+import { sessionRoutes, apiRoutes, sessionMessageRoutes, workspaceRoutes, mcpAuthRoutes, wakeRoutes, shellRoutes, surfaceRoutes, watchRoutes, fileEditsRoutes, draftRoutes, usageRoutes, idleRoutes, pagerRoutes, overviewRoutes, costBreakerRoutes, toolPinRoutes } from './src/routes/index.js';
 import { initWatchRoutes } from './src/routes/watch.js';
 import { flushDurableState } from './src/shutdown-flush.js';
 import { injectHumanToken } from './src/human-token.js';
@@ -60,6 +60,7 @@ import { getInstanceIdentity } from './src/instance-identity.js';
 import { registerUsageSink } from './src/usage-metrics.js';
 import { appendUsageRecord } from './src/usage-store.js';
 import { initRunawaySafety, setSafetyLimitsProvider, resolveSafetyLimits, onBreakerChange } from './src/dispatch-admission.js';
+import { backfillIfAbsent } from './src/tool-enable-stats.js';
 import { setSafetyNoticeDeps } from './src/safety-notice.js';
 import { STORAGE_ROOT } from './src/storage-paths.js';
 import { getSessionMeta, updateSessionMeta } from './src/storage.js';
@@ -236,6 +237,7 @@ app.use('/api', idleRoutes);
 app.use('/api', pagerRoutes);
 app.use('/api', overviewRoutes);
 app.use('/api', costBreakerRoutes);
+app.use('/api', toolPinRoutes);
 
 // Server Lifecycle
 
@@ -416,6 +418,8 @@ async function start(): Promise<void> {
     activityVersion.bump();
   });
   initRunawaySafety(join(STORAGE_ROOT, 'safety'));
+  // Tool pins (spec-tool-pins): seed re-enable counts from history once, in the background.
+  setTimeout(() => { void backfillIfAbsent().then(n => { if (n) console.log(`[TOOL-STATS] backfilled ${n} enable calls`); }); }, 5000).unref();
   
   // Background history-rotation sweeper (no-op unless CACO_ROTATE_AUTO=1): one
   // delayed boot sweep + every 4h, rotating only cold/unviewed/observed large

@@ -1235,6 +1235,19 @@ and the page's human UI token in `X-Caco-Human` (see Runaway safety under
 the breaker; requests without both get 403. Changes are pushed as the
 `caco.costBreaker` global event.
 
+### Tool pins
+
+See `docs/spec-tool-pins.md`.
+
+**GET /api/tool-pins** - `{ pinned: [{ key, available, count }], top: [{ key, count, pinned }] }`:
+pinned MCP tool keys, and the ten tools re-enabled most in the last four weeks.
+
+**POST /api/tool-pins** - `{ action: 'pin' | 'unpin', tool, sessionId? }`. `tool` is a
+full key or a bare name matching exactly one known MCP key. Pinning also loads the
+tool in `sessionId`, without an auto-continuation. Returns `{ ok, key, changed,
+enabledHere }`; 400 for an unknown or ambiguous name. Needs the same-origin `Origin`
+and `X-Caco-Human` token as the cost breaker actions, else 403.
+
 ## Session Migration
 
 Export and import sessions between Caco instances (e.g., work → home).

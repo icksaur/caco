@@ -34,6 +34,8 @@ export const BUILTIN_COMMANDS: ReadonlyArray<{ name: string; description: string
   { name: 'caco.session-context-window', description: 'Cap session context window (compact earlier to cut cost)' },
   { name: 'caco.session-effort', description: 'Set reasoning effort for models that support it' },
   { name: 'caco.plugin-directory', description: 'Load Open Plugins directories into this session only (no argument shows current)' },
+  { name: 'caco.pin-mcp-tool', description: 'Keep an MCP tool loaded in every session (no argument lists pins and most re-enabled tools)' },
+  { name: 'caco.unpin-mcp-tool', description: 'Stop keeping an MCP tool loaded in every session' },
 ];
 
 const commands = new Map<string, Command>();
@@ -202,6 +204,42 @@ registerBuiltin('caco.session-pin', async (arg) => {
     showToast('Failed to pin session');
   }
 });
+
+// Tool pins (spec-tool-pins): keep an MCP tool loaded in every session.
+async function toolPin(action: 'pin' | 'unpin', arg: string): Promise<void> {
+  const tool = arg.trim();
+  if (!tool) {
+    if (action === 'unpin') { showToast('Usage: /caco.unpin-mcp-tool <tool>'); return; }
+    try {
+      const res = await fetch('/api/tool-pins');
+      const data = await res.json() as { pinned: Array<{ key: string; available: boolean }>; top: Array<{ key: string; count: number; pinned: boolean }> };
+      const pins = data.pinned.length ? data.pinned.map(p => p.available ? p.key : `${p.key} (not available)`).join(', ') : 'none';
+      const top = data.top.length ? data.top.map(t => `${t.key} ${t.count}${t.pinned ? ' (pinned)' : ''}`).join(', ') : 'none yet';
+      showToast(`Pinned: ${pins}. Most re-enabled this month: ${top}`, { type: 'info', autoHideMs: 15000 });
+    } catch {
+      showToast('Could not read tool pins');
+    }
+    return;
+  }
+  try {
+    const res = await fetch('/api/tool-pins', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...humanHeaders() },
+      body: JSON.stringify({ action, tool, sessionId: getActiveSessionId() }),
+    });
+    const data = await res.json().catch(() => ({})) as { error?: string; key?: string; changed?: boolean; enabledHere?: boolean };
+    if (!res.ok) { showToast(data.error || `Failed to ${action} ${tool}`); return; }
+    const msg = action === 'pin'
+      ? (data.changed ? `Pinned ${data.key}: loaded in every session${data.enabledHere ? ', including this one' : ''}` : `${data.key} is already pinned`)
+      : (data.changed ? `Unpinned ${data.key}` : `${data.key} was not pinned`);
+    showToast(msg, { type: 'success', autoHideMs: 5000 });
+  } catch {
+    showToast(`Failed to ${action} ${tool}`);
+  }
+}
+
+registerBuiltin('caco.pin-mcp-tool', (arg) => toolPin('pin', arg));
+registerBuiltin('caco.unpin-mcp-tool', (arg) => toolPin('unpin', arg));
 
 registerBuiltin('caco.session-archive', async (arg) => {
   const sessionId = getActiveSessionId();

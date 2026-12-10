@@ -14,6 +14,9 @@
  */
 
 import { decideAutoContinue, AUTO_CONTINUE_CAP } from './auto-continue.js';
+import { topEnabled } from './tool-enable-stats.js';
+import { getPinnedTools } from './tool-pin-store.js';
+import { PIN_HINT_COUNT, PIN_HINT_MIN } from './config.js';
 
 /** Identifier used on the continuation's `[system:<id>]` prefix — drives the
  *  purple rendering, distinct from generic `[system:herd]`. */
@@ -51,10 +54,23 @@ export interface AutoContinueDeps {
   cap: number;
 }
 
-/** The continuation prompt the agent receives — names the now-available tools. */
-export function buildContinuationPrompt(tools: string[]): string {
+/** The continuation prompt the agent receives — names the now-available tools, plus
+ *  the pin suggestion for the user when there is one (spec-tool-pins). */
+export function buildContinuationPrompt(tools: string[], hint: string = pinHint()): string {
   const list = tools.join(', ');
-  return `Enabled tools are now available for this request: ${list}. Continue the task you were working on using them.`;
+  const base = `Enabled tools are now available for this request: ${list}. Continue the task you were working on using them.`;
+  return hint ? `${base}\n\n${hint}` : base;
+}
+
+/** Top unpinned tools re-enabled more than PIN_HINT_MIN times this month, as
+ *  pin commands for the user; '' when there are none. */
+export function pinHint(): string {
+  const top = topEnabled(PIN_HINT_COUNT, { min: PIN_HINT_MIN, exclude: getPinnedTools() });
+  if (top.length === 0) return '';
+  return [
+    `For the user, no action needed by you: these tools were re-enabled more than ${PIN_HINT_MIN} times this month. Pin them so they stay loaded:`,
+    ...top.map(t => `/caco.pin-mcp-tool ${t.key} (re-enabled ${t.count} times)`),
+  ].join('\n');
 }
 
 const CAP_MESSAGE =

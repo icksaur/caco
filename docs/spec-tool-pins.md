@@ -82,7 +82,7 @@ sorted list of tool keys (the same key space as `excludedTools`).
   `GET /api/tool-pins` and `POST /api/tool-pins` (`{ action: 'pin'|'unpin', tool,
   sessionId? }`). The POST requires the human UI token (`X-Caco-Human`), like other
   human-only actions, so a session cannot pin tools for itself.
-- Results show as a toast plus a short system line in chat.
+- Results show as a toast.
 
 ### The suggestion
 

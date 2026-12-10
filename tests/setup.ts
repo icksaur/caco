@@ -13,6 +13,13 @@
  */
 
 import { beforeAll, afterAll } from 'vitest';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+// Tool pin and re-enable stores (spec-tool-pins) are fed from enableTools, which many
+// tests drive; keep them off the real ~/.caco.
+process.env.CACO_TOOL_STATE_DIR ??= mkdtempSync(join(tmpdir(), 'caco-tool-state-'));
 
 const original = {
   log: console.log,

@@ -241,6 +241,14 @@ describe('SessionManager — auto-continuation state (spec-enable-tools-autocont
     expect(manager.getPendingTools(SID)).toEqual([]);
   });
 
+  it('a pin enable (continueAfter:false) enables the tool but queues no continuation (spec-tool-pins A4)', async () => {
+    const update = vi.fn(async () => ({ success: true }));
+    const { manager } = await makeManager(update, ['github-list_issues']);
+    const r = await manager.enableTools(SID, ['github-list_issues'], { continueAfter: false });
+    expect(r.ok && r.enabled).toEqual(['github-list_issues']);
+    expect(manager.getPendingTools(SID)).toEqual([]);
+  });
+
   it('records nothing on a failed (rpc false) enable', async () => {
     const update = vi.fn(async () => ({ success: false }));
     const { manager } = await makeManager(update, ['github-list_issues']);

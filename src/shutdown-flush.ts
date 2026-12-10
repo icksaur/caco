@@ -7,8 +7,10 @@
 
 import { flushAll as flushAllFileEditsCardLists } from './file-edits-store.js';
 import { flushRunawaySafety } from './dispatch-admission.js';
+import { flushToolEnableStats } from './tool-enable-stats.js';
 
 export function flushDurableState(): void {
   try { flushRunawaySafety(); } catch { /* best effort; the other flushes still run */ }
+  try { flushToolEnableStats(); } catch { /* best effort */ }
   try { flushAllFileEditsCardLists(); } catch { /* best effort */ }
 }

@@ -122,6 +122,8 @@ To remove: `Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Star
 | `/caco.session-context-window [tokens]` | Cap session context window so it compacts earlier (cuts per-call cost); no arg opens a picker |
 | `/caco.session-effort` | Set reasoning effort level for models that support it (picker) |
 | `/caco.plugin-directory [paths\|clear]` | Load Open Plugins directories into this session only (never into `~/.copilot`); no arg shows the current list |
+| `/caco.pin-mcp-tool [tool]` | Keep an MCP tool loaded in every session, even when its server or the tool is deferred; no arg lists pins and the most re-enabled tools this month. Suggested in the message after a re-enable |
+| `/caco.unpin-mcp-tool <tool>` | Stop keeping an MCP tool loaded |
 | `/caco.restart` | Restart the Caco server |
 
 ### Terminal Emulator

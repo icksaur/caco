@@ -9,7 +9,7 @@ import { getCurrentIntent, forgetIntent } from './intent-runtime.js';
 import { getSessionDir } from './storage-paths.js';
 import { cancelCardPersist } from './file-edits-store.js';
 import { readSessionWorkspace, readSessionEvents, readSessionHeadResult, parseSessionModel, listSessionIds, listSessionLockPids, STATE_DIR, type SessionWorkspace } from './sdk-session-store.js';
-import { SessionInUseError, CACO_CLIENT_NAME, VSCODE_CLIENT_NAME, VSCODE_FOLDER, copySdkSessionTree, isProcessAlive, isTakeoverTokenValid, reserveTakeoverToken, type TakeoverReservation } from './session-in-use.js';
+import { SessionInUseError, CACO_CLIENT_NAME, VSCODE_CLIENT_NAME, CLIENT_FOLDERS, copySdkSessionTree, isProcessAlive, isTakeoverTokenValid, reserveTakeoverToken, type TakeoverReservation } from './session-in-use.js';
 import { unobservedTracker } from './unobserved-tracker.js';
 import { CorrelationMetrics, DEFAULT_RULES, type CorrelationRules } from './correlation-metrics.js';
 import { dispatchState, type DispatchLineage } from './dispatch-state.js';
@@ -1040,21 +1040,29 @@ export class SessionManager {
 
   /**
    * First sighting of a foreign session (spec-session-in-use): record the first
-   * non-Caco `client_name` as `originClient`, write-once. With `fileVsCode`, a VS
-   * Code session in the root is filed into the `VS Code` folder in the same write,
-   * so it happens at most once and a user who moves it back keeps it there. A
-   * failed write is logged and retried on the next scan; it never throws. Returns
-   * true when no foreign origin needs recording or it is recorded.
+   * non-Caco `client_name` as `originClient`, write-once. With `fileFolder`, a VS
+   * Code or Copilot CLI session in the root is filed into its client folder in the
+   * same write, at most once (`clientFiled`), so a user who moves it back keeps it
+   * there. CLI sessions recorded before CLI filing existed get that one filing on
+   * their next scan; VS Code ones already had theirs. A failed write is logged and
+   * retried on the next scan; it never throws. Returns true when no foreign origin
+   * needs recording or it is recorded.
    */
-  private recordOriginClient(sessionId: string, workspace: SessionWorkspace | null, fileVsCode: boolean): boolean {
+  private recordOriginClient(sessionId: string, workspace: SessionWorkspace | null, fileFolder: boolean): boolean {
     const client = workspace?.clientName;
     if (!client || client === CACO_CLIENT_NAME) return true;
     try {
-      if (getSessionMeta(sessionId)?.originClient) return true;
+      const existing = getSessionMeta(sessionId);
+      if (existing?.originClient && (!fileFolder || existing.clientFiled)) return true;
       const ok = updateSessionMeta(sessionId, meta => {
-        if (meta.originClient) return;
-        meta.originClient = client;
-        if (fileVsCode && client === VSCODE_CLIENT_NAME && !meta.folder) meta.folder = VSCODE_FOLDER;
+        const recordedBefore = !!meta.originClient;
+        if (!meta.originClient) meta.originClient = client;
+        if (!fileFolder || meta.clientFiled) return;
+        meta.clientFiled = true;
+        const folder = CLIENT_FOLDERS[meta.originClient];
+        if (!folder || meta.folder) return;
+        if (recordedBefore && meta.originClient === VSCODE_CLIENT_NAME) return;
+        meta.folder = folder;
       });
       if (!ok) console.warn(`[DISCOVER] Could not record origin client for ${sessionId}; will retry`);
       return ok && !!getSessionMeta(sessionId)?.originClient;

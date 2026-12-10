@@ -160,7 +160,7 @@ Open `/portal.html` to aggregate multiple Caco instances in a single view. Each 
 
 Caco lists Copilot sessions created by other apps (VS Code, the Copilot CLI) next to its own. Such a session shows a small tag where the age used to be: `VS Code`, `CLI`, or the app's own name. Caco records the app the first time it sees the session and keeps it.
 
-- **VS Code folder.** A VS Code session Caco finds in the root is moved into a `VS Code` folder once. If you move it back to the root, it stays there. A session already in a folder (or pinned) is never moved, and CLI sessions are tagged but not filed.
+- **Client folders.** A VS Code session Caco finds in the root is moved into a `VS Code` folder once, and a Copilot CLI session into a `Copilot CLI` folder once. If you move it back to the root, it stays there. A session already in a folder (or pinned) is never moved.
 - **Caco will not attach a session another app has open.** Opening it shows its history from disk with a note in the chat. Sending to it is refused in the chat ("This session is open in another app ..."), and your text is put back in the input; if you typed something newer meanwhile, the original is added below it.
 - **Take over by sending again.** Close the session in the other app, or send again from the same tab within two minutes to take it over in Caco on purpose. Only that tab can take over; wakes, herd notifications and other automation never do (a wake skips that occurrence).
 - **Never auto-archived.** Sessions from other apps are never auto-parked or auto-archived. You can still archive one by hand.

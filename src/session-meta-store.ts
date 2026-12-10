@@ -81,6 +81,9 @@ export interface SessionMeta {
    *  (spec-session-in-use). Its presence marks a foreign session: it drives the
    *  list tag, the one-time `VS Code` filing, and exclusion from auto-archive. */
   originClient?: string;
+  /** Set once Caco made its one filing decision for a foreign session (filed it
+   *  into its client folder, or left it), so it never re-files (spec-session-in-use). */
+  clientFiled?: boolean;
   folder?: string;
   /** Epoch ms when this session was parked into the `auto-archive` folder
    *  (spec-soft-archive-folder). The schedule anchor: the reaper's idle clock is

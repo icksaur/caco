@@ -525,11 +525,21 @@ describe('A9/A12: first sighting in the discovery scan', () => {
     expect(storage.meta.get('b')).toMatchObject({ originClient: 'vscode-agent-host', folder: '📌' });
   });
 
-  it('a CLI session gets originClient and no folder', () => {
+  it('a root CLI session is filed into Copilot CLI once, and a CLI session recorded before CLI filing gets that one filing', () => {
     storage.meta.set('c', { name: '' });
+    storage.meta.set('old', { name: '', originClient: 'github/cli' });
+    storage.meta.set('oldvs', { name: '', originClient: 'vscode-agent-host' });
+    scan(['c', 'old', 'oldvs'], { c: 'github/cli', old: 'github/cli', oldvs: 'vscode-agent-host' });
+    expect(storage.meta.get('c')).toMatchObject({ originClient: 'github/cli', folder: 'Copilot CLI', clientFiled: true });
+    expect(storage.meta.get('old')).toMatchObject({ folder: 'Copilot CLI', clientFiled: true });
+    // A VS Code session already had its one filing; one in the root was moved back by the user.
+    expect(storage.meta.get('oldvs')?.folder).toBeUndefined();
+
+    delete storage.meta.get('c')!.folder;
+    storage.updateSessionMeta.mockClear();
     scan(['c'], { c: 'github/cli' });
-    expect(storage.meta.get('c')?.originClient).toBe('github/cli');
     expect(storage.meta.get('c')?.folder).toBeUndefined();
+    expect(storage.updateSessionMeta).not.toHaveBeenCalled();
   });
 
   it('an sdk session is untouched', () => {

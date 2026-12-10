@@ -18,6 +18,13 @@ export const VSCODE_CLIENT_NAME = 'vscode-agent-host';
 export const CLI_CLIENT_NAME = 'github/cli';
 /** Folder a root VS Code session is filed into once, on first sighting. */
 export const VSCODE_FOLDER = 'VS Code';
+/** Folder a root Copilot CLI session is filed into once, on first sighting. */
+export const CLI_FOLDER = 'Copilot CLI';
+/** Client folder by `client_name`. */
+export const CLIENT_FOLDERS: Readonly<Record<string, string>> = {
+  [VSCODE_CLIENT_NAME]: VSCODE_FOLDER,
+  [CLI_CLIENT_NAME]: CLI_FOLDER,
+};
 
 export class SessionInUseError extends Error {
   readonly code = 'SESSION_IN_USE';

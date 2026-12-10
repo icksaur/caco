@@ -19,8 +19,9 @@ sending again.
 - **Keep the user's text.** A refused prompt is never lost.
 - **Take over by sending again.** Sending again from the tab that saw the warning,
   within a short window, proceeds knowingly, as Caco does today.
-- **File VS Code sessions once.** A VS Code session Caco discovers in the root is moved
-  to a `VS Code` folder one time. If the user moves it back out, it stays out.
+- **File VS Code and CLI sessions once.** A VS Code or Copilot CLI session Caco
+  discovers in the root is moved to a `VS Code` or `Copilot CLI` folder one time. If
+  the user moves it back out, it stays out.
 
 Non-goals: syncing live streaming or history between two apps holding a session;
 detecting another app attaching later, while Caco already holds the session; moving a
@@ -196,29 +197,31 @@ over. With a valid token, `_doResume` keeps the attach despite `alreadyInUse` an
   so a tag cannot appear and then vanish after a resume rewrites the workspace.
 - The pin glyph stays at the far right. The pager is unchanged.
 
-### First sighting: record the origin, file VS Code sessions once
+### First sighting: record the origin, file client sessions once
 
 `_discoverSessions` (`src/session-manager.ts` ~938) already reads each session's
 `workspace.yaml` on every scan (startup, `refreshCache`, imports). Right after that
-read, for a session whose Caco meta has no `originClient` yet:
+read, for a session whose Caco meta has no `originClient`, or no `clientFiled` yet:
 
 1. If `workspace.clientName` is present and is not `sdk`, set meta `originClient` to
-   it. This is the one-time marker: once set, step 2 never runs again for the session.
-2. In the same meta write, only when `originClient` is `vscode-agent-host` and the
-   session has no folder (it is in the root), set `folder: 'VS Code'`.
+   it if unset (write-once).
+2. In the same meta write, if `clientFiled` is unset, set it, and when the session has
+   no folder (it is in the root) file it into its client folder: `VS Code` for
+   `vscode-agent-host`, `Copilot CLI` for `github/cli`. `clientFiled` is the one-time
+   marker: once set, the scan never files the session again.
 
 So:
 
 - A session already in any folder (a user folder, a pin glyph, auto-archive) is never
   moved; it still gets `originClient`.
-- A user who moves a VS Code session back to the root keeps it there: `originClient` is
-  already set, so the scan never files it again. No empty-string folder hack is needed
-  to tell "never filed" from "moved back to root".
-- Copilot CLI sessions (`github/cli`) get the tag but are not filed. Many existing
-  sessions carry that name, and filing them all on first rollout would rearrange the
-  list.
-- The write is one `updateSessionMeta` per session, on first sighting only. A scan
-  that finds `originClient` already set does no write.
+- A user who moves a filed session back to the root keeps it there: `clientFiled` is
+  set, so the scan never files it again.
+- Rollout of CLI filing (Dec 2026): CLI sessions recorded before it existed have
+  `originClient` but no `clientFiled`, so each gets its one filing on the next scan. A
+  VS Code session recorded before `clientFiled` existed already had its one filing, so
+  it is marked filed and not moved (one in the root was moved back by the user).
+- The write is one `updateSessionMeta` per session, until `clientFiled` is set. A scan
+  that finds both already set does no write.
 - A session Caco created itself (`sdk`) never gets `originClient` and is never touched.
 - A session under a maintenance claim is skipped by the scan, as today, and is handled
   on a later scan.
@@ -229,7 +232,7 @@ So:
 - Recording before attach: `_doResume` also runs the first-sighting step (record
   `originClient` from `workspace.yaml`) before calling `resumeSession`, so a session
   that appears between scans is recorded before a Caco resume can rewrite
-  `client_name`. Filing into `VS Code` happens only in the discovery scan. If that
+  `client_name`. Filing into a client folder happens only in the discovery scan. If that
   write fails for a foreign workspace, the attach stops with a retryable error rather
   than resume and risk losing the origin.
 
@@ -261,8 +264,8 @@ directory through one filtered copy. They exclude `inuse.*` files on both sides
   view never do.
 - I5. A session Caco already holds is never refused by this check.
 - I6. A refused human prompt is never lost: restored, or appended under a newer draft.
-- I7. Caco files a session into the `VS Code` folder at most once, only from the root,
-  only on the scan that first records its `originClient`.
+- I7. Caco files a session into its client folder (`VS Code`, `Copilot CLI`) at most
+  once, only from the root, only on the scan that sets `clientFiled`.
 - I8. An unknown in-use verdict never admits an attach.
 - I9. A session with `originClient` is never auto-parked or reaped.
 
@@ -313,8 +316,9 @@ directory through one filtered copy. They exclude `inuse.*` files on both sides
 - A9. Unit (discovery): a root `vscode-agent-host` session gets `originClient` and
   folder `VS Code` on the first scan; after the user moves it to the root, later scans
   leave it there; a foldered or pinned VS Code session gets `originClient` but keeps
-  its folder; a `github/cli` session gets `originClient` and no folder; an `sdk`
-  session is untouched; a scan with `originClient` already set writes nothing.
+  its folder; a root `github/cli` session is filed into `Copilot CLI` once, including
+  one recorded before CLI filing existed, while a VS Code session recorded earlier is
+  not moved; an `sdk` session is untouched; a scan with `clientFiled` set writes nothing.
 - A10. Unit (admission): the snapshot verdict decides (true refuses, false admits, a
   throwing snapshot leaves it unattached, a missing field admits and logs); a token
   send queued behind a refused view takes over and consumes its token; a view queued

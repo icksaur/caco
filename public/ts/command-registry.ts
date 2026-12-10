@@ -9,6 +9,7 @@ import { archiveSession, stageSessionForArchive, renameSession, getCachedSession
 import { isGlyphFolder, PIN_GLYPH } from './glyph-folder.js';
 import type { PopupItem } from './input-popup.js';
 import { humanHeaders } from './human-token.js';
+import { showLocalSystemMessage } from './message-streaming.js';
 
 export interface Command {
   name: string;
@@ -213,9 +214,16 @@ async function toolPin(action: 'pin' | 'unpin', arg: string): Promise<void> {
     try {
       const res = await fetch('/api/tool-pins');
       const data = await res.json() as { pinned: Array<{ key: string; available: boolean }>; top: Array<{ key: string; count: number; pinned: boolean }> };
-      const pins = data.pinned.length ? data.pinned.map(p => p.available ? p.key : `${p.key} (not available)`).join(', ') : 'none';
-      const top = data.top.length ? data.top.map(t => `${t.key} ${t.count}${t.pinned ? ' (pinned)' : ''}`).join(', ') : 'none yet';
-      showToast(`Pinned: ${pins}. Most re-enabled this month: ${top}`, { type: 'info', autoHideMs: 15000 });
+      const lines = [
+        'Pinned MCP tools (loaded in every session):',
+        ...(data.pinned.length ? data.pinned.map(p => `  ${p.key}${p.available ? '' : ' (not available)'}`) : ['  none']),
+        '',
+        'Most re-enabled in the last 4 weeks:',
+        ...(data.top.length ? data.top.map(t => `  ${t.key}: ${t.count}${t.pinned ? ' (pinned)' : ''}`) : ['  none yet']),
+        '',
+        'Pin one with /caco.pin-mcp-tool <tool>, remove with /caco.unpin-mcp-tool <tool>.',
+      ];
+      if (!showLocalSystemMessage(lines.join('\n'))) showToast(lines.join('\n'), { type: 'info', autoHideMs: 15000 });
     } catch {
       showToast('Could not read tool pins');
     }

@@ -61,6 +61,16 @@ export function flushInChatNotice(sessionId: string): void {
   followLatest();
 }
 
+/** Show a gray Caco system message in the chat on screen, in this tab only: it is
+ *  not saved, not sent to the model, and gone on reload. False when no session
+ *  chat is showing, so the caller can fall back to a toast. */
+export function showLocalSystemMessage(text: string): boolean {
+  if (!chatRegion || !getActiveSessionId() || isLoadingHistory()) return false;
+  chatRegion.renderEvent({ type: 'caco.system', data: { content: text } } as SessionEvent);
+  followLatest();
+  return true;
+}
+
 class SessionInUseResponse extends Error {
   constructor(message: string, readonly takeoverToken?: string) {
     super(message);

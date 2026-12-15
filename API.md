@@ -1217,9 +1217,15 @@ rolling day; at either limit the breaker latches.
 {
   "latched": true, "humanAllowed": false, "trippedAt": "2026-12-03T10:00:00.000Z",
   "window": "hour", "trip": 1, "hourCredits": 5003.1, "dayCredits": 5003.1,
-  "limits": { "perHour": 5000, "perDay": 30000 }
+  "limits": { "perHour": 5000, "perDay": 30000 },
+  "trips": 1,
+  "history": { "lastTripAt": "2026-12-03T10:00:00.000Z", "lastTripWindow": "hour", "lastTripCredits": 5003.1 }
 }
 ```
+
+`trips` counts every trip on this instance. `history` keeps the most recent trip
+and reset (`lastResetAt`, `lastResetBy`: the client id that pressed Resume
+automation) after the latch clears.
 
 **POST /api/cost-breaker/allow-human** - Let human turns through while automation
 stays blocked. Idempotent per trip. Returns `{ ok: true, changed, state }`.

@@ -16,6 +16,7 @@ import { buildSessionOverview, type OverviewSessionInput } from '../../src/sessi
 import { retryWithFreshClient } from '../../src/dispatch-retry.js';
 import { wakeParentIfNeeded, _resetHerdWakeChains, HERD_STALL_LIMIT, type HerdChild, type StallState } from '../../src/herd.js';
 import type { SessionMeta } from '../../src/session-meta-store.js';
+import { _setSafetyLogFileForTest as safetyLogOff } from '../../src/safety-log.js';
 
 const H = 60 * 60 * 1000;
 const T0 = Date.parse('2026-12-03T00:00:00Z');
@@ -32,6 +33,7 @@ let announced: Array<{ id: string; message: string }>;
 
 beforeEach(() => {
   clock = T0;
+  safetyLogOff(null);
   adm._resetRunawaySafety({ now });
   metas.clear();
   broadcasts = [];
@@ -179,6 +181,36 @@ describe('Layer 4: cost breaker (A5)', () => {
     expect(adm.admitDispatch('s2', 'auto')).toMatchObject({ ok: false, status: 503, code: 'COST_BREAKER' });
     expect(adm.admitDispatch('s2', 'human')).toMatchObject({ ok: false, status: 503, code: 'COST_BREAKER' });
     expect(adm.checkAdmission('s2', 'auto').ok).toBe(false);
+  });
+
+  it('keeps trip history across a reset and a restart, and writes safety lines to the log file', async () => {
+    const { _setSafetyLogFileForTest } = await import('../../src/safety-log.js');
+    const { readFileSync, mkdirSync } = await import('fs');
+    const dir = freshDir();
+    mkdirSync(dir, { recursive: true });
+    const logFile = join(dir, 'safety.log');
+    _setSafetyLogFileForTest(logFile);
+    try {
+      adm.initRunawaySafety(dir, { now });
+      expect(adm.breakerState()).toMatchObject({ trips: 0, history: {} });
+      adm.recordTurnSpend('s1', 'a', 5001);
+      const tripAt = new Date(clock).toISOString();
+      expect(adm.breakerState()).toMatchObject({ trips: 1, history: { lastTripAt: tripAt, lastTripWindow: 'hour', lastTripCredits: 5001 } });
+      clock += 2 * H;
+      expect(adm.resetBreaker('client-7').ok).toBe(true);
+      const resetAt = new Date(clock).toISOString();
+      const h = adm.breakerState().history;
+      expect(h).toMatchObject({ lastTripAt: tripAt, lastResetAt: resetAt, lastResetBy: 'client-7' });
+      adm.flushRunawaySafety();
+      adm._resetRunawaySafety({ now });
+      adm.initRunawaySafety(dir, { now });
+      expect(adm.breakerState()).toMatchObject({ latched: false, trips: 1, history: h });
+      const log = readFileSync(logFile, 'utf8');
+      expect(log).toMatch(/\[SAFETY\] layer=4 cost breaker tripped \(hour window\)/);
+      expect(log).toMatch(/\[SAFETY\] layer=4 cost breaker reset for automation by client=client-7/);
+    } finally {
+      _setSafetyLogFileForTest(null);
+    }
   });
 
   it('an aged-out daily overage does not hide a fresh crossing (review 3)', () => {

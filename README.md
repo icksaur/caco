@@ -383,7 +383,16 @@ automatic turn.
 | `CACO_COST_BREAKER_CREDITS_PER_DAY` | `30000` | Daily cost breaker limit in credits |
 
 `0` disables a limit. Budget timestamps, herd pauses and the breaker ledger and latch
-persist under `~/.caco/`, so a restart is not a fresh allowance.
+persist under `~/.caco/`, so a restart is not a fresh allowance. The breaker also
+keeps its trip count and the last trip and reset, shown in the session overview.
+Every `[SAFETY]` line (trips, refusals, resets, herd pauses) is also appended to
+`~/.caco/logs/safety.log`, so the record survives a hidden autostart whose console
+is not captured.
+
+On Windows, `start.ps1` (and `start-hidden.vbs`, which runs it) retries the start
+once if the server is not ready within the timeout (30 s, or
+`CACO_START_TIMEOUT_SEC`): a first start after a reboot can stall while Defender
+scans `node_modules`. A server that crashes during startup is not retried.
 
 ### Copilot-CLI Configuration
 

@@ -9,6 +9,7 @@
  * the breaker ledger and latch are persisted and restored.
  */
 
+import { safetyLog } from './safety-log.js';
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
 import { renameWithRetry } from './fs-retry.js';
 import { join } from 'path';
@@ -84,14 +85,14 @@ const breakerFile = () => join(storeDir!, 'cost-breaker.json');
 function persistBudget(s: AutoTurnSnapshot): void {
   if (!storeDir) return;
   try { writeAtomic(budgetFile(), s); } catch (e) {
-    console.warn(`[SAFETY] could not persist the automatic-turn budget: ${(e as Error)?.name ?? 'error'}`);
+    safetyLog(`could not persist the automatic-turn budget: ${(e as Error)?.name ?? 'error'}`);
   }
 }
 
 function writeBreaker(): void {
   if (!storeDir) return;
   try { writeAtomic(breakerFile(), breaker.snapshot()); } catch (e) {
-    console.warn(`[SAFETY] could not persist the cost breaker: ${(e as Error)?.name ?? 'error'}`);
+    safetyLog(`could not persist the cost breaker: ${(e as Error)?.name ?? 'error'}`);
   }
 }
 
@@ -116,7 +117,7 @@ export const breaker = new CostBreaker({
   limits: () => { const l = limitsProvider(); return { perHour: l.perHour, perDay: l.perDay }; },
   persist: persistBreaker,
   onTrip: s => {
-    console.warn(`[SAFETY] layer=4 cost breaker tripped (${s.window} window): hour=${s.hourCredits} day=${s.dayCredits} credits, limits ${s.limits.perHour}/h ${s.limits.perDay}/day`);
+    safetyLog(`layer=4 cost breaker tripped (${s.window} window): hour=${s.hourCredits} day=${s.dayCredits} credits, limits ${s.limits.perHour}/h ${s.limits.perDay}/day`);
     breakerListener?.(s);
   },
 });
@@ -137,7 +138,7 @@ export function initRunawaySafety(dir: string, opts: { now?: () => number } = {}
   // A limit lowered while the server was down still trips on the restored ledger.
   breaker.evaluate();
   const s = breaker.state();
-  if (s.latched) console.warn(`[SAFETY] cost breaker is latched since ${s.trippedAt} (${s.window} window)`);
+  if (s.latched) safetyLog(`cost breaker is latched since ${s.trippedAt} (${s.window} window)`);
 }
 
 /** Write any batched ledger growth now, synchronously. Call before a managed
@@ -177,7 +178,7 @@ function breakerRefusal(sessionId: string, kind: DispatchKind): Refusal {
   const s = breaker.state();
   const message = kind === 'human' ? BREAKER_MESSAGE_HUMAN : BREAKER_MESSAGE_AUTO;
   if (setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO)) {
-    console.warn(`[SAFETY] session=${sessionId.slice(0, 8)} layer=4 ${kind} turn refused: breaker latched (${s.window}) hour=${s.hourCredits} day=${s.dayCredits}`);
+    safetyLog(`session=${sessionId.slice(0, 8)} layer=4 ${kind} turn refused: breaker latched (${s.window}) hour=${s.hourCredits} day=${s.dayCredits}`);
   }
   return { ok: false, status: 503, code: 'COST_BREAKER', message };
 }
@@ -195,7 +196,7 @@ export function checkAdmission(sessionId: string, kind: DispatchKind): Admission
   if (!check.ok) {
     const message = budgetMessage(check.scope, check.limit, check.retryAfterSec);
     if (setSafetyNotice(sessionId, 3, message.replace(/ in about \d+ min\./, ' within the hour.'))) {
-      console.warn(`[SAFETY] session=${sessionId.slice(0, 8)} layer=3 automatic turn refused: ${check.scope} count=${check.count} limit=${check.limit}`);
+      safetyLog(`session=${sessionId.slice(0, 8)} layer=3 automatic turn refused: ${check.scope} count=${check.count} limit=${check.limit}`);
     }
     return { ok: false, status: 429, code: 'AUTO_TURN_BUDGET', message, retryAfterSec: check.retryAfterSec };
   }
@@ -303,11 +304,11 @@ export function allowHumanTurns(): { changed: boolean; state: BreakerState } {
 }
 
 export function resetBreaker(client: string): { ok: true; changed: boolean; state: BreakerState } | { ok: false; hourCredits: number; limit: number } {
-  const r = breaker.reset();
+  const r = breaker.reset(client);
   if (!r.ok) return r;
   const state = breaker.state();
   if (r.changed) {
-    console.warn(`[SAFETY] layer=4 cost breaker reset for automation by client=${client} at ${new Date(now()).toISOString()} hour=${state.hourCredits} day=${state.dayCredits}`);
+    safetyLog(`layer=4 cost breaker reset for automation by client=${client} at ${new Date(now()).toISOString()} hour=${state.hourCredits} day=${state.dayCredits}`);
     breakerListener?.(state);
   }
   return { ok: true, changed: r.changed, state };

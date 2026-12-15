@@ -20,6 +20,7 @@ import { join } from 'path';
 // Tool pin and re-enable stores (spec-tool-pins) are fed from enableTools, which many
 // tests drive; keep them off the real ~/.caco.
 process.env.CACO_TOOL_STATE_DIR ??= mkdtempSync(join(tmpdir(), 'caco-tool-state-'));
+process.env.CACO_SAFETY_LOG_OFF = '1';
 
 const original = {
   log: console.log,

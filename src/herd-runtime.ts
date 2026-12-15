@@ -9,6 +9,7 @@
  */
 
 import { SERVER_URL } from './config.js';
+import { safetyLog } from './safety-log.js';
 import { listSessionIds } from './sdk-session-store.js';
 import { sessionManager } from './session-manager.js';
 import { getSessionMeta, readSessionMeta, updateSessionMeta, markSessionIdle } from './storage.js';
@@ -118,11 +119,11 @@ const wakeDeps: WakeDeps = {
   getStall: readStall,
   setStall: writeStall,
   onPaused: (id, s, persisted) => {
-    console.warn(`[SAFETY] session=${id.slice(0, 8)} layer=1 herd wakes paused after ${s.count} admitted wakes over an unchanged herd${persisted ? '' : ' (meta write failed; paused in memory)'}`);
+    safetyLog(`session=${id.slice(0, 8)} layer=1 herd wakes paused after ${s.count} admitted wakes over an unchanged herd${persisted ? '' : ' (meta write failed; paused in memory)'}`);
     setSafetyNotice(id, 1, HERD_PAUSE_MESSAGE);
   },
   onUnpaused: (id) => {
-    console.log(`[SAFETY] session=${id.slice(0, 8)} layer=1 herd wake pause lifted: the herd changed`);
+    safetyLog(`session=${id.slice(0, 8)} layer=1 herd wake pause lifted: the herd changed`);
   },
   scheduleRetry: (id) => { void wakeParent(id); },
 };

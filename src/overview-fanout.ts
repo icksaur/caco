@@ -7,6 +7,7 @@
  */
 
 import type { UsageSummary } from './usage-store.js';
+import type { BreakerHistory } from './cost-breaker.js';
 import type { CacoPeer } from './peer-store.js';
 import { normalizeOrigin, isLoopbackOrigin } from './peer-store.js';
 import {
@@ -205,8 +206,23 @@ function cleanBreaker(v: unknown): SessionOverview['safety'] {
       hourCredits: hour,
       dayCredits: day,
       limits: { perHour: limits.perHour, perDay: limits.perDay },
+      // Older peers send neither field.
+      trips: Number.isSafeInteger(b.trips) && (b.trips as number) >= 0 ? b.trips as number : 0,
+      history: cleanBreakerHistory(b.history),
     },
   };
+}
+
+function cleanBreakerHistory(v: unknown): BreakerHistory {
+  if (!isObj(v)) return {};
+  const ts = (x: unknown) => (typeof x === 'string' && x.length <= 40 ? x : undefined);
+  const out: BreakerHistory = {};
+  if (ts(v.lastTripAt)) out.lastTripAt = v.lastTripAt as string;
+  if (v.lastTripWindow === 'hour' || v.lastTripWindow === 'day') out.lastTripWindow = v.lastTripWindow;
+  if (typeof v.lastTripCredits === 'number' && Number.isFinite(v.lastTripCredits) && v.lastTripCredits >= 0) out.lastTripCredits = v.lastTripCredits;
+  if (ts(v.lastResetAt)) out.lastResetAt = v.lastResetAt as string;
+  if (typeof v.lastResetBy === 'string' && v.lastResetBy.length <= 64) out.lastResetBy = v.lastResetBy;
+  return out;
 }
 
 function cleanEntry(v: unknown, inst: { id: string; name: string }): OverviewEntry {

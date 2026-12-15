@@ -265,7 +265,11 @@ function header(r: OverviewResult, info: { page: number; pages: number; recollec
     .map(i => {
       const b = i.safety!.breaker;
       const state = b.latched ? `TRIPPED (${b.window}${b.humanAllowed ? ', human turns allowed' : ''})` : 'ok';
-      return `${nameOf(i.instance.name, '?')} ${state}, ${fmtCredits(b.hourCredits)}/${fmtCredits(b.limits.perHour)} cr 1h, ${fmtCredits(b.dayCredits)}/${fmtCredits(b.limits.perDay)} cr 24h`;
+      const h = b.history ?? {};
+      const trips = b.trips
+        ? `, ${b.trips} trip${b.trips === 1 ? '' : 's'}${h.lastTripAt ? `, last tripped ${h.lastTripAt} (${h.lastTripWindow ?? '?'}, ${fmtCredits(h.lastTripCredits ?? 0)} cr)` : ''}${h.lastResetAt ? `, last reset ${h.lastResetAt}` : ''}`
+        : '';
+      return `${nameOf(i.instance.name, '?')} ${state}, ${fmtCredits(b.hourCredits)}/${fmtCredits(b.limits.perHour)} cr 1h, ${fmtCredits(b.dayCredits)}/${fmtCredits(b.limits.perDay)} cr 24h${trips}`;
     });
   if (breakers.length) parts.push(`cost breaker: ${breakers.slice(0, HEADER_MAX_INSTANCES).join('; ')}`);
   if (r.instances) {

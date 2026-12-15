@@ -47,6 +47,18 @@ export interface BreakerSnapshot {
   /** The day window was over its limit when automation was resumed; it does
    *  not re-trip until it has fallen back under. */
   dayAcknowledged?: boolean;
+  /** The most recent trip and reset, kept after the latch clears. */
+  history?: BreakerHistory;
+}
+
+export interface BreakerHistory {
+  lastTripAt?: string;
+  lastTripWindow?: 'hour' | 'day';
+  /** Credits in the tripping window at the moment of the trip. */
+  lastTripCredits?: number;
+  lastResetAt?: string;
+  /** Who reset it: the client id from the page that pressed Resume automation. */
+  lastResetBy?: string;
 }
 
 export interface BreakerState {
@@ -58,6 +70,9 @@ export interface BreakerState {
   hourCredits: number;
   dayCredits: number;
   limits: BreakerLimits;
+  /** Trips since this instance started keeping the ledger. */
+  trips: number;
+  history: BreakerHistory;
 }
 
 export interface TurnTokens {
@@ -87,6 +102,7 @@ export class CostBreaker {
   private latch: BreakerLatch | null = null;
   private trips = 0;
   private dayAcknowledged = false;
+  private history: BreakerHistory = {};
 
   constructor(private readonly opts: {
     now: () => number;
@@ -101,6 +117,7 @@ export class CostBreaker {
     this.latch = null;
     this.trips = 0;
     this.dayAcknowledged = false;
+    this.history = {};
     if (!s || s.version !== 1) return;
     for (const b of Array.isArray(s.buckets) ? s.buckets : []) {
       if (Array.isArray(b) && Number.isFinite(b[0]) && Number.isFinite(b[1]) && b[1] > 0) this.buckets.set(b[0], b[1]);
@@ -108,6 +125,7 @@ export class CostBreaker {
     this.latch = s.latch && typeof s.latch.at === 'string' ? { ...s.latch, humanAllowed: s.latch.humanAllowed === true } : null;
     this.trips = Number.isSafeInteger(s.trips) ? s.trips : 0;
     this.dayAcknowledged = s.dayAcknowledged === true;
+    this.history = s.history && typeof s.history === 'object' ? { ...s.history } : {};
     this.prune();
   }
 
@@ -119,6 +137,7 @@ export class CostBreaker {
       latch: this.latch ? { ...this.latch } : null,
       trips: this.trips,
       ...(this.dayAcknowledged && { dayAcknowledged: true }),
+      ...(Object.keys(this.history).length > 0 && { history: { ...this.history } }),
     };
   }
 
@@ -161,6 +180,8 @@ export class CostBreaker {
       hourCredits: round2(hour),
       dayCredits: round2(day),
       limits: this.opts.limits(),
+      trips: this.trips,
+      history: { ...this.history },
     };
   }
 
@@ -180,13 +201,15 @@ export class CostBreaker {
   }
 
   /** Clear the latch for automation. Refused while the hourly window is over its limit. */
-  reset(): { ok: true; changed: boolean } | { ok: false; hourCredits: number; limit: number } {
+  reset(by = 'unknown'): { ok: true; changed: boolean } | { ok: false; hourCredits: number; limit: number } {
     if (!this.latch) return { ok: true, changed: false };
     const { hour, day } = this.totals();
     const limits = this.opts.limits();
     if (limits.perHour > 0 && hour >= limits.perHour) return { ok: false, hourCredits: round2(hour), limit: limits.perHour };
     this.latch = null;
     this.dayAcknowledged = limits.perDay > 0 && day >= limits.perDay;
+    this.history.lastResetAt = new Date(this.opts.now()).toISOString();
+    this.history.lastResetBy = by.slice(0, 64);
     this.persist();
     return { ok: true, changed: true };
   }
@@ -203,6 +226,9 @@ export class CostBreaker {
     if (!window) return false;
     this.trips += 1;
     this.latch = { at: new Date(this.opts.now()).toISOString(), window, trip: this.trips, humanAllowed: false };
+    this.history.lastTripAt = this.latch.at;
+    this.history.lastTripWindow = window;
+    this.history.lastTripCredits = round2(window === 'hour' ? hour : day);
     this.persist();
     this.opts.onTrip?.(this.state());
     return true;

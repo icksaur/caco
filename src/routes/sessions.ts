@@ -44,6 +44,7 @@ import { wakeManager } from '../wake-runtime.js';
 import { summarizeWake } from '../wake-core.js';
 import { sessionHeldViewMessage, copySdkSessionTree } from '../session-in-use.js';
 import { breakerState } from '../dispatch-admission.js';
+import { activeSafetyNotice } from '../safety-notice.js';
 import { hasHumanToken } from '../human-token.js';
 
 /** Written into an export's caco/<id>/ when the export also deletes the source
@@ -374,7 +375,7 @@ router.post('/sessions/:sessionId/resume', async (req: Request, res: Response) =
       eventVersion: getEventVersion(result.sessionId),
       // Runaway safety (spec-runaway-safety): replayed in the chat, and the
       // instance breaker for the reconnect payload.
-      safetyNotice: meta?.safetyNotice ?? null,
+      safetyNotice: activeSafetyNotice(meta?.safetyNotice) ?? null,
       costBreaker: breakerState(),
       ...(result.heldElsewhere && {
         heldElsewhere: { ...result.heldElsewhere, message: sessionHeldViewMessage(result.heldElsewhere.client) },

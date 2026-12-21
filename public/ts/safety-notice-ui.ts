@@ -11,10 +11,27 @@ import { getActiveSessionId, onActiveSessionChange } from './app-state.js';
 export interface SafetyNoticeView {
   message: string;
   at?: string;
+  /** 1-4 (spec-runaway-safety); 4 is the cost breaker. */
+  layer?: number;
 }
 
 const notices = new Map<string, SafetyNoticeView>();
 let unsubscribe: (() => void) | null = null;
+
+/** "Dec 18, 12:37 PM" in the viewer's time zone, or '' for a bad timestamp. */
+export function formatNoticeTime(at: string | undefined, now = Date.now()): string {
+  const ms = at ? Date.parse(at) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const d = new Date(ms);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+}
+
+/** The notice text with when it happened, so an old stop reads as old. */
+export function noticeText(notice: SafetyNoticeView): string {
+  const when = formatNoticeTime(notice.at);
+  return when ? `${notice.message} (Stopped ${when}.)` : notice.message;
+}
 
 function element(): HTMLElement | null {
   let el = document.getElementById('safetyNotice');
@@ -42,16 +59,24 @@ export function renderSafetyNotice(): void {
     delete el.dataset.sessionId;
     return;
   }
-  el.textContent = notice.message;
+  el.textContent = noticeText(notice);
   el.dataset.sessionId = id!;
   el.hidden = false;
 }
 
 /** Set (or clear, with null) a session's standing notice. */
 export function setSessionSafetyNotice(sessionId: string, notice: SafetyNoticeView | null | undefined): void {
-  if (notice && notice.message) notices.set(sessionId, { message: notice.message, ...(notice.at && { at: notice.at }) });
-  else notices.delete(sessionId);
+  if (notice && notice.message) {
+    notices.set(sessionId, { message: notice.message, ...(notice.at && { at: notice.at }), ...(typeof notice.layer === 'number' && { layer: notice.layer }) });
+  } else notices.delete(sessionId);
   if (sessionId === getActiveSessionId()) renderSafetyNotice();
+}
+
+/** The breaker is not tripped: its notices are over (spec-runaway-safety). */
+export function clearBreakerNotices(): void {
+  let changed = false;
+  for (const [id, n] of notices) if (n.layer === 4) { notices.delete(id); changed = true; }
+  if (changed) renderSafetyNotice();
 }
 
 export function getSessionSafetyNotice(sessionId: string): SafetyNoticeView | undefined {

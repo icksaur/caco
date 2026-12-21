@@ -20,10 +20,28 @@ export interface SafetyNoticeDeps {
 }
 
 let deps: SafetyNoticeDeps | null = null;
+let breakerLatched: () => boolean = () => false;
 
 /** Wire the real effects (server boot) or fakes (tests). Unset: notices are no-ops. */
 export function setSafetyNoticeDeps(d: SafetyNoticeDeps | null): void {
   deps = d;
+}
+
+/** Where the cost breaker's latch is read (dispatch-admission wires the live one). */
+export function setBreakerLatchedProvider(fn: () => boolean): void {
+  breakerLatched = fn;
+}
+
+/**
+ * The notice as it should be shown now. A layer-4 (cost breaker) notice stands
+ * only while the breaker is tripped: once someone resumes automation the stop is
+ * over, even for a session that has not run a turn since. Other layers stand until
+ * a human turn (or, for herd pauses, a herd change) clears them.
+ */
+export function activeSafetyNotice(notice: SafetyNotice | undefined | null): SafetyNotice | undefined {
+  if (!notice) return undefined;
+  if (notice.layer === 4 && !breakerLatched()) return undefined;
+  return notice;
 }
 
 /**

@@ -551,8 +551,13 @@ header { display: flex; flex-direction: column; justify-content: center; align-i
     card.appendChild(head);
 
     if (entry.cwd) card.appendChild(el('div', 'cwd', entry.cwd));
-    // A runaway-safety stop (spec-runaway-safety): its own text, separate from any offer.
-    if (entry.safetyNotice) card.appendChild(el('div', 'safety-notice', entry.safetyNotice.message));
+    // A runaway-safety stop (spec-runaway-safety): its own text, separate from any
+    // offer, with when it happened so an old stop reads as old.
+    if (entry.safetyNotice) {
+      var when = Date.parse(entry.safetyNotice.at);
+      var stamp = isNaN(when) ? '' : ' (Stopped ' + new Date(when).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.)';
+      card.appendChild(el('div', 'safety-notice', entry.safetyNotice.message + stamp));
+    }
 
     var msg = el('span', 'card-msg', '');
     var buttons = [];

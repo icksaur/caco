@@ -245,7 +245,10 @@ process, which could also edit Caco's own state files.
   state survives restart and is present in the reconnect payload.
 - A6. Unit (notice): each layer's stop persists a notice, renders it in chat on live
   and history load, creates a pager card, notifies once, and is cleared by a human
-  turn; a breaker-refused human send restores the prompt.
+  turn; a breaker-refused human send restores the prompt. A layer-4 (breaker) notice
+  is shown only while the breaker is tripped: after Resume automation it is gone
+  from chat, the pager and the overview even for a session with no turn since. Chat
+  and pager show when the stop happened.
 - A7. Unit (replay): 1 turn every 2 s at 4.45 credits is stopped by Layer 1 within 10
   delivered wakes; with Layer 1 off, by Layer 3 at 20; with Layers 1-3 off, by the
   hourly breaker under 5,000 credits plus in-flight overshoot; a sustained 4,000

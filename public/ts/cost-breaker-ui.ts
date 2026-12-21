@@ -12,6 +12,7 @@
 
 import { onGlobalEvent, onReconnect } from './websocket.js';
 import { humanHeaders } from './human-token.js';
+import { clearBreakerNotices } from './safety-notice-ui.js';
 
 export interface BreakerState {
   latched: boolean;
@@ -99,6 +100,7 @@ export function applyBreakerState(state: BreakerState | null | undefined): void 
   const changed = !current || current.latched !== state.latched || current.trip !== state.trip || current.humanAllowed !== state.humanAllowed;
   current = state;
   if (changed) errorText = '';
+  if (!state.latched) clearBreakerNotices();
   render();
 }
 

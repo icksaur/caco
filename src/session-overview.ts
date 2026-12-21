@@ -9,6 +9,7 @@
  * decides what is returned, and omissions are counted. No I/O, no clock.
  */
 
+import { activeSafetyNotice } from './safety-notice.js';
 import type { UsageSummary } from './usage-store.js';
 import type { BreakerState } from './cost-breaker.js';
 import type { SafetyNotice, SessionKind, SessionMeta, WakeState, WakeCounters, WakeRun, WakeDefer, WakePendingRun } from './session-meta-store.js';
@@ -231,7 +232,8 @@ function describeOne(
   if (i.retryAttempt !== undefined) entry.waits.push({ kind: 'retry-pending', attempt: i.retryAttempt });
   if (i.autoTurns1h) entry.autoTurns1h = i.autoTurns1h;
   if (meta.herdWakePaused) entry.herdWakePaused = { ...meta.herdWakePaused };
-  if (meta.safetyNotice) entry.safetyNotice = { ...meta.safetyNotice };
+  const notice = activeSafetyNotice(meta.safetyNotice);
+  if (notice) entry.safetyNotice = { ...notice };
 
   // Offer facts, separate from pager visibility.
   const options = meta.responseOptions ?? [];

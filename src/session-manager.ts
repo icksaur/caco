@@ -47,6 +47,7 @@ import { getDeferredServers, setServerDeferred } from './manual-defer-store.js';
 import { getAutoDeferred, addAutoDeferred, removeAutoDeferred } from './auto-defer-store.js';
 import { getPinnedTools, withoutPinned } from './tool-pin-store.js';
 import { recordEnables } from './tool-enable-stats.js';
+import { activeSafetyNotice } from './safety-notice.js';
 
 /** Policy-disabled builtins: a pin never un-excludes these (spec-tool-pins I1). */
 function policyKeys(): ReadonlySet<string> {
@@ -2285,7 +2286,7 @@ export class SessionManager {
         wake: meta?.wake,
         archived: meta?.folder === AUTO_ARCHIVE_FOLDER,
         ...(meta?.folder && { folder: meta.folder }),
-        ...(meta?.safetyNotice && { safetyNotice: meta.safetyNotice }),
+        ...(activeSafetyNotice(meta?.safetyNotice) && { safetyNotice: meta!.safetyNotice }),
       });
     }
     return result;

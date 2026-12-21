@@ -409,7 +409,7 @@ class ChatViewController {
       // The resume payload is authoritative for the safety notice and the
       // breaker: a reconnect must not drop (or keep a stale) notice.
       if (res.ok) {
-        const data = await res.json().catch(() => null) as { safetyNotice?: { message: string; at?: string } | null; costBreaker?: BreakerState } | null;
+        const data = await res.json().catch(() => null) as { safetyNotice?: { message: string; at?: string; layer?: number } | null; costBreaker?: BreakerState } | null;
         if (data) {
           setSessionSafetyNotice(sessionId, data.safetyNotice ?? null);
           applyBreakerState(data.costBreaker);

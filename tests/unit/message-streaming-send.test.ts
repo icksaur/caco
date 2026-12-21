@@ -217,7 +217,7 @@ describe('streamResponse safety refusals (spec-runaway-safety)', () => {
     const handler = wsHandlers[0];
     state.activeId = 'held';
     handler({ type: 'caco.safety', data: { layer: 3, message: 'Automatic turns paused', at: 'x' } });
-    expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Automatic turns paused', at: 'x' });
+    expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Automatic turns paused', at: 'x', layer: 3 });
     handler({ type: 'caco.safety', data: { cleared: true } });
     expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', null);
     // Not a transcript error: nothing is rendered into the chat.
@@ -230,7 +230,7 @@ describe('streamResponse safety refusals (spec-runaway-safety)', () => {
     try {
       state.activeId = 'held';
       wsHandlers[0]({ type: 'caco.safety', data: { layer: 4, message: 'Cost breaker tripped', at: 'y' } });
-      expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Cost breaker tripped', at: 'y' });
+      expect(safetyUi.setSessionSafetyNotice).toHaveBeenLastCalledWith('held', { message: 'Cost breaker tripped', at: 'y', layer: 4 });
     } finally {
       vi.mocked(appState.isLoadingHistory).mockReturnValue(false);
     }

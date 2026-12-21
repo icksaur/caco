@@ -127,7 +127,7 @@ function handleEvent(event: SessionEvent): void {
     if (!activeId) return;
     if (data.cleared === true) setSessionSafetyNotice(activeId, null);
     else if (typeof data.message === 'string' && data.message) {
-      setSessionSafetyNotice(activeId, { message: data.message, ...(typeof data.at === 'string' && { at: data.at }) });
+      setSessionSafetyNotice(activeId, { message: data.message, ...(typeof data.at === 'string' && { at: data.at }), ...(typeof data.layer === 'number' && { layer: data.layer }) });
     }
     return;
   }

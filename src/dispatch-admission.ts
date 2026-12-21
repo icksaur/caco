@@ -15,7 +15,7 @@ import { renameWithRetry } from './fs-retry.js';
 import { join } from 'path';
 import { AutoTurnBudget, type AutoTurnLimits, type AutoTurnSnapshot } from './auto-turn-budget.js';
 import { CostBreaker, DEFAULT_DISPATCH_ESTIMATE, priceTurn, type BreakerLimits, type BreakerSnapshot, type BreakerState } from './cost-breaker.js';
-import { setSafetyNotice, clearSafetyNotice } from './safety-notice.js';
+import { setSafetyNotice, clearSafetyNotice, setBreakerLatchedProvider } from './safety-notice.js';
 import { extractProperty } from './sdk-normalizer.js';
 import type { PricedModel } from './usage-metrics.js';
 
@@ -121,6 +121,7 @@ export const breaker = new CostBreaker({
     breakerListener?.(s);
   },
 });
+setBreakerLatchedProvider(() => breaker.state().latched);
 
 /**
  * Restore persisted state from `dir` and persist there from now on. Call at

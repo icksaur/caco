@@ -391,6 +391,21 @@ describe('safety notice on the pager and in the overview (A6)', () => {
     expect(ov.entries).toHaveLength(1);
     expect(ov.entries[0]).toMatchObject({ autoTurns1h: 7, safetyNotice: notice, herdWakePaused: { at: notice.at } });
   });
+
+  it('a cost breaker notice stands only while the breaker is tripped', async () => {
+    const { activeSafetyNotice } = await import('../../src/safety-notice.js');
+    const breakerNotice = { layer: 4 as const, message: 'Cost breaker tripped', at: new Date(T0).toISOString() };
+    adm.recordTurnSpend('s1', 'a', 5001);
+    expect(activeSafetyNotice(breakerNotice)).toEqual(breakerNotice);
+    clock += 2 * H;
+    expect(adm.resetBreaker('test').ok).toBe(true);
+    expect(activeSafetyNotice(breakerNotice)).toBeUndefined();
+    // Other layers wait for a human turn.
+    expect(activeSafetyNotice(notice)).toEqual(notice);
+    const s: OverviewSessionInput = { sessionId: 's1', cwd: '/w', busySince: null, meta: { name: 'one', safetyNotice: breakerNotice } };
+    const ov = buildSessionOverview({ instance: { id: 'i', name: 'n' }, sessions: [s], archiveFolder: 'auto-archive', wakeLoopEnabled: true, contextRead: false }, T0, {});
+    expect(ov.entries[0].safetyNotice).toBeUndefined();
+  });
 });
 
 describe('incident replay (A7): 1 turn every 2 s at 4.45 credits', () => {

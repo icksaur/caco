@@ -894,7 +894,7 @@ describe('safety notice card', () => {
     const message = 'Automatic turns paused: <b>not html</b>';
     await deliver(view([entry({ options: [], safetyNotice: { layer: 3, message, at: new Date().toISOString() } })]));
     const note = cards()[0].querySelector('.safety-notice')!;
-    expect(note.textContent).toBe(message);
+    expect(note.textContent!.startsWith(message + ' (Stopped ')).toBe(true);
     expect(note.querySelector('b')).toBeNull();
     expect(cards()[0].querySelectorAll('.option')).toHaveLength(0);
     await type('carry on');

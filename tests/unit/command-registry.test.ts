@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { BUILTIN_COMMANDS, findCommand, restoreCommandInput, registerCommand, loadSkillCommands, type Command } from '../../public/ts/command-registry.js';
+import { BUILTIN_COMMANDS, findCommand, restoreCommandInput, registerCommand, loadSkillCommands, parseCapFraction, type Command } from '../../public/ts/command-registry.js';
 import { setActiveSession } from '../../public/ts/app-state.js';
 import { chatView } from '../../public/ts/chat-view-controller.js';
 
@@ -230,5 +230,17 @@ describe('skill slash commands', () => {
     // subsequent (possibly failing) skill fetch.
     setActiveSession('s2', '/repo2');
     expect(findCommand('skill-a')).toBeUndefined();
+  });
+});
+
+describe('parseCapFraction (spec-new-session-context-cap)', () => {
+  it('parses percentages, fractions, off and default', () => {
+    expect(parseCapFraction('40%')).toBe(0.4);
+    expect(parseCapFraction('40')).toBe(0.4);
+    expect(parseCapFraction('0.6')).toBe(0.6);
+    expect(parseCapFraction('off')).toBe(0);
+    expect(parseCapFraction('default')).toBeNull();
+    expect(parseCapFraction('95%')).toBeUndefined();
+    expect(parseCapFraction('abc')).toBeUndefined();
   });
 });

@@ -32,6 +32,7 @@ import { formStateStore } from './form-state-store.js';
 import { dropCachedTranscript } from './transcript-cache.js';
 import { humanHeaders } from './human-token.js';
 import { setSessionSafetyNotice } from './safety-notice-ui.js';
+import { setActiveContextBudget } from './context-footer.js';
 
 let chatRegion: ChatRegion;
 
@@ -340,6 +341,8 @@ export async function streamResponse(prompt: string, model: string, imageData: s
       const superseded = getActiveSessionId() !== launchActiveId;
       if (!superseded) {
         chatView.onNewSessionCreated(sessionId || '', data.cwd);
+        // A new session may start with a context cap (spec-new-session-context-cap).
+        setActiveContextBudget(typeof data.contextBudgetTokens === 'number' ? data.contextBudgetTokens : null);
       }
       sessionTracker.setBusy(sessionId!, true);
     }

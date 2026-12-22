@@ -7,6 +7,9 @@ import {
   thresholdForBudget,
   promptTokenDenominator,
   SDK_DEFAULT_BACKGROUND_THRESHOLD,
+  fullRebuildCredits,
+  newSessionBudget,
+  validCapFraction,
 } from '../../src/context-budget.js';
 
 describe('promptTokenDenominator', () => {
@@ -68,5 +71,30 @@ describe('thresholdForBudget', () => {
 
   it('SDK default constant is 0.80 (documented clear-to value)', () => {
     expect(SDK_DEFAULT_BACKGROUND_THRESHOLD).toBe(0.80);
+  });
+});
+
+describe('new-session context cap (spec-new-session-context-cap A1)', () => {
+  it('prices one full-window rebuild at 1.25x the input price', () => {
+    expect(fullRebuildCredits(1_000_000, 400)).toBe(500);
+  });
+  it('caps models whose full rebuild costs 150+ credits, at a share of the window', () => {
+    expect(newSessionBudget(1_000_000, 400, 0.4)).toBe(400_000);
+    expect(newSessionBudget(936_000, 200, 0.4)).toBe(374_000);
+    expect(newSessionBudget(1_050_000, 100, 0.4)).toBeUndefined();
+    expect(newSessionBudget(272_000, 200, 0.4)).toBeUndefined();
+  });
+  it('skips unknown windows or prices and an off or invalid fraction', () => {
+    expect(newSessionBudget(0, 400, 0.4)).toBeUndefined();
+    expect(newSessionBudget(1_000_000, undefined, 0.4)).toBeUndefined();
+    expect(newSessionBudget(1_000_000, 400, 0)).toBeUndefined();
+    expect(newSessionBudget(1_000_000, 400, 0.95)).toBeUndefined();
+  });
+  it('validates the preference value', () => {
+    expect(validCapFraction(0)).toBe(0);
+    expect(validCapFraction(0.4)).toBe(0.4);
+    expect(validCapFraction(0.01)).toBeNull();
+    expect(validCapFraction(1)).toBeNull();
+    expect(validCapFraction('0.4')).toBeNull();
   });
 });

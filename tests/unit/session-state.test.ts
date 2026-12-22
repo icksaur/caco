@@ -5,6 +5,7 @@ interface UserPreferences {
   lastModel: string;
   lastSessionId: string | null;
   autoContinueEnabled?: boolean;
+  contextWindowDefault?: number;
 }
 
 interface ResumeResult {
@@ -160,6 +161,7 @@ describe('SessionState.ensureSession', () => {
       systemMessage: 'built-prompt-1@/workspace',
       toolFactory: config.toolFactory,
       excludedTools: ['disabled_tool'],
+      newSessionCapFraction: 0.4,
     });
     expect(preferences.lastSessionId).toBe('created-after-fail');
     expect(preferences.lastCwd).toBe('/workspace');
@@ -181,6 +183,24 @@ describe('SessionState.ensureSession', () => {
     expect(deps.sessionManager.create).toHaveBeenLastCalledWith('/workspace', expect.objectContaining({
       systemMessage: 'built-prompt-2@/workspace',
     }));
+  });
+
+  it('passes the context-window default to new sessions, and validates it (spec-new-session-context-cap A4, A5)', async () => {
+    const preferences = freshPreferences({ lastCwd: '/workspace', lastSessionId: null });
+    const state = await createState(preferences);
+    await state.updatePreferences({ contextWindowDefault: 0 });
+    await state.ensureSession('m', true, '/workspace');
+    expect(deps.sessionManager.create).toHaveBeenLastCalledWith('/workspace', expect.objectContaining({ newSessionCapFraction: 0 }));
+    await state.updatePreferences({ contextWindowDefault: 0.6 });
+    expect(preferences.contextWindowDefault).toBe(0.6);
+    for (const bad of [0.01, 0.95, 2, -1, '0.4'] as unknown[]) {
+      await state.updatePreferences({ contextWindowDefault: bad as number });
+      expect(preferences.contextWindowDefault).toBe(0.6);
+    }
+    await state.ensureSession('m', true, '/workspace');
+    expect(deps.sessionManager.create).toHaveBeenLastCalledWith('/workspace', expect.objectContaining({ newSessionCapFraction: 0.6 }));
+    await state.updatePreferences({ contextWindowDefault: null as unknown as number });
+    expect(preferences.contextWindowDefault).toBeUndefined();
   });
 
   it('uses provided cwd and default model when creating a new chat', async () => {

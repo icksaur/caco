@@ -4,7 +4,7 @@
 
 ## Goals
 
-Let a user cap an **active** session's live context window so the SDK compacts earlier, cutting per-call cache cost (the dominant cost on large-window models). One picker-driven slash command (`/session-context-window`), working identically for GitHub and BYOK models. Non-goals: new-session configuration; changing `bufferExhaustionThreshold`; a custom compaction loop.
+Let a user cap an **active** session's live context window so the SDK compacts earlier, cutting per-call cache cost (the dominant cost on large-window models). One picker-driven slash command (`/session-context-window`), working identically for GitHub and BYOK models. Non-goals: new-session configuration (see spec-new-session-context-cap, which starts new sessions on expensive models with a budget this command can then raise or clear); changing `bufferExhaustionThreshold`; a custom compaction loop.
 
 ## Design
 

@@ -26,8 +26,8 @@ import { guardedFork, reconcileFork } from './fork-guard.js';
 import { disposeSessionRuntime } from './session-runtime.js';
 import { broadcastEvent } from './event-bus.js';
 import { hasProviders, listByokModels, resolveModel } from './provider-registry.js';
-import { thresholdForBudget, type ModelTokenLimits } from './context-budget.js';
-import { tokenLimitsForModel, effectiveContextTier } from './model-billing.js';
+import { thresholdForBudget, newSessionBudget, promptTokenDenominator, type ModelTokenLimits } from './context-budget.js';
+import { tokenLimitsForModel, effectiveContextTier, modelCostSummary } from './model-billing.js';
 import type { SdkAgentInfo, SdkCommandInfo, SdkCommandInvokeResult } from './agent-command.js';
 import { buildToolCatalog, type ToolCatalog } from './tool-catalog.js';
 import type { WakeSummary } from './wake-core.js';
@@ -907,6 +907,15 @@ export class SessionManager {
     return tokenLimitsForModel(m);
   }
 
+  /** The budget a new session on this model starts with at `fraction`, or undefined
+   *  (spec-new-session-context-cap). Unknown models (Auto, unlisted BYOK) are skipped. */
+  newSessionBudgetFor(cacoModelId: string, fraction: number | undefined): number | undefined {
+    if (!fraction) return undefined;
+    const m = this.cachedModels.find(x => x.id === cacoModelId);
+    if (!m) return undefined;
+    return newSessionBudget(promptTokenDenominator(tokenLimitsForModel(m)), modelCostSummary(m).inputPerMtok, fraction);
+  }
+
   /**
    * The context tier to pin for a model. Returns 'long_context' only when that
    * tier is a free upgrade (price-equal to default); otherwise 'default'.
@@ -1094,7 +1103,7 @@ export class SessionManager {
   /** createSession without publishing the handle, so the never-messaged recreate
    *  in _doResume can run its in-use admission first (spec-session-in-use). */
   private async createUnpublished(cwd: string, config: CreateConfig, sessionId?: string): Promise<{
-    client: CopilotClientInstance; session: CopilotSessionInstance; resolved: ReturnType<typeof resolveModel>; seededExclusions: string[];
+    client: CopilotClientInstance; session: CopilotSessionInstance; resolved: ReturnType<typeof resolveModel>; seededExclusions: string[]; budget?: number;
   }> {
     // Model is REQUIRED - fail loudly if not provided
     if (!config.model) {
@@ -1120,6 +1129,11 @@ export class SessionManager {
       ...this.manualDeferredKeys(),
       ...this.computeNewSessionAutoDefer(),
     ])], policyKeys());
+
+    // New-session context cap (spec-new-session-context-cap): only a NEW session gets
+    // it, never a reopen of an existing id. Same threshold math as resume.
+    const budget = sessionId ? undefined : this.newSessionBudgetFor(resolved.cacoId, config.newSessionCapFraction);
+    const capThreshold = budget ? thresholdForBudget(budget, this.modelTokenLimits(resolved.cacoId)) : null;
     
     let session: CopilotSessionInstance;
     try {
@@ -1163,9 +1177,11 @@ export class SessionManager {
         hooks: { onPostToolUse: createObservationHook(cwd, sessionRef), onPreToolUse: createCommsGuardHook(sessionRef) },
         ...(resolved.provider && { provider: resolved.provider }),
         ...(this.contextTierFor(resolved.cacoId) && { contextTier: this.contextTierFor(resolved.cacoId) }),
-        // No infiniteSessions here: a brand-new session has no persisted budget
-        // yet. Budgets are applied on resume (incl. the recreate triggered by
-        // setSessionContextBudget). See infiniteSessionsFor / _doResume.
+        // A new session on an expensive-to-rebuild model starts capped
+        // (spec-new-session-context-cap); publishCreated stores the same budget in
+        // meta so every later resume applies it too. Otherwise no infiniteSessions:
+        // budgets are applied on resume (see infiniteSessionsFor / _doResume).
+        ...(capThreshold !== null && { infiniteSessions: { backgroundCompactionThreshold: capThreshold } }),
       } as CreateSessionConfig);
     } catch (e) {
       this.handleClientError(e);
@@ -1173,13 +1189,13 @@ export class SessionManager {
     }
     
     sessionRef.id = session.sessionId;
-    return { client, session, resolved, seededExclusions };
+    return { client, session, resolved, seededExclusions, ...(capThreshold !== null && budget && { budget }) };
   }
 
   private publishCreated(
     cwd: string,
     config: CreateConfig,
-    { session, resolved, seededExclusions }: { session: CopilotSessionInstance; resolved: ReturnType<typeof resolveModel>; seededExclusions: string[] },
+    { session, resolved, seededExclusions, budget }: { session: CopilotSessionInstance; resolved: ReturnType<typeof resolveModel>; seededExclusions: string[]; budget?: number },
   ): string {
     this.activeSessions.set(session.sessionId, {
       cwd,
@@ -1193,6 +1209,7 @@ export class SessionManager {
     activityVersion.bump();
     
     ensureSessionMeta(session.sessionId);
+    if (budget) updateSessionMeta(session.sessionId, meta => { meta.contextBudgetTokens = budget; });
     
     // Cache model in metadata — store the namespaced Caco id, not the SDK model
     syncModelCache(session.sessionId, resolved.cacoId);

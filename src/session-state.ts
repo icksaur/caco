@@ -4,6 +4,7 @@ import { buildSystemMessage, resolveSystemMessage } from './prompts.js';
 import type { UserPreferences, SessionStateConfig, ResumeResult } from './types.js';
 import { COMMS_GUARD_MODES } from './comms-guard.js';
 import { SessionInUseError } from './session-in-use.js';
+import { DEFAULT_NEW_SESSION_CAP_FRACTION, validCapFraction } from './context-budget.js';
 
 /** @internal Exported only as a unit-test seam; routes use the `sessionState`
  *  singleton below. */
@@ -162,7 +163,9 @@ export class SessionState {
       systemMessage: resolveSystemMessage(await buildSystemMessage(), sessionCwd),
       toolFactory: this._config.toolFactory,
       excludedTools: this._config.excludedTools,
-      ...(pluginDirectories?.length && { pluginDirectories })
+      ...(pluginDirectories?.length && { pluginDirectories }),
+      // spec-new-session-context-cap: the default applies only here, to new sessions.
+      newSessionCapFraction: this._preferences.contextWindowDefault ?? DEFAULT_NEW_SESSION_CAP_FRACTION,
     });
     
     this.setActiveSessionId(newSessionId, clientId);
@@ -310,6 +313,14 @@ export class SessionState {
         const p = updates.commsGuardPatterns as unknown;
         if (p === null || (Array.isArray(p) && p.length === 0)) delete this._preferences.commsGuardPatterns;
         else if (Array.isArray(p) && p.every(x => typeof x === 'string' && x.trim())) this._preferences.commsGuardPatterns = p;
+      }
+      if (updates.contextWindowDefault !== undefined) {
+        const v = updates.contextWindowDefault as unknown;
+        if (v === null) delete this._preferences.contextWindowDefault;
+        else {
+          const f = validCapFraction(v);
+          if (f !== null) this._preferences.contextWindowDefault = f;
+        }
       }
 
       await savePreferences(this._preferences);

@@ -24,6 +24,9 @@ export interface UserPreferences {
   commsGuard?: 'unattended' | 'always' | 'off';
   /** Replaces the default guarded tool-name patterns when set and non-empty. */
   commsGuardPatterns?: string[];
+  /** New sessions on expensive-to-rebuild models start capped at this share of the
+   *  window (spec-new-session-context-cap). 0 = off; absent = 0.4. */
+  contextWindowDefault?: number;
 }
 
 export interface SessionCacheEntry {
@@ -95,6 +98,10 @@ export interface CreateConfig {
    *  servers" (distinct from absent — passes undefined to the SDK, never a re-read). Closes
    *  the reload TOCTOU (server set fixed at validation time). */
   mcpServersOverride?: Record<string, unknown> | null;
+  /** A NEW session (not a reopen) on an expensive-to-rebuild model starts with a
+   *  context budget of this share of the window (spec-new-session-context-cap).
+   *  Set only by SessionState.ensureSession; absent or 0 means no default cap. */
+  newSessionCapFraction?: number;
 }
 
 export interface ResumeConfig {

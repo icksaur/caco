@@ -325,6 +325,8 @@ router.post('/sessions', async (req: Request, res: Response) => {
       sessionId, 
       cwd: actualCwd || sessionCwd,
       model: model || 'default',
+      // spec-new-session-context-cap: lets the client show the new cap at once.
+      contextBudgetTokens: getSessionMeta(sessionId)?.contextBudgetTokens ?? null,
       ...(normalizedPluginDirs?.length && { pluginDirectories: normalizedPluginDirs }),
       ...(pluginWarnings.length && { pluginWarnings })
     });
@@ -644,6 +646,9 @@ router.post('/sessions/:sessionId/fork', async (req: Request, res: Response) => 
       model: parentMeta.model,
       parentSessionId: parentId,
       kind: 'interactive',
+      // The fork inherits the parent's context cap, never the new-session default
+      // (spec-new-session-context-cap); its first resume applies it.
+      ...(parentMeta.contextBudgetTokens && { contextBudgetTokens: parentMeta.contextBudgetTokens }),
     });
     broadcastGlobalEvent({ type: 'session.listChanged', data: { reason: 'forked', sessionId: newId, parentId } });
 

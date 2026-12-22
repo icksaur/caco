@@ -426,10 +426,18 @@ describe('sessions route harness', () => {
     expect((await bad.json()).error).toMatch(/does not exist/);
     const res = await postJson('/sessions', { cwd: process.cwd(), model: 'model-a', description: 'New name', parentSessionId: knownId });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ sessionId: 'created-id', cwd: process.cwd(), model: 'model-a' });
+    expect(await res.json()).toEqual({ sessionId: 'created-id', cwd: process.cwd(), model: 'model-a', contextBudgetTokens: null });
     expect(sessionState.ensureSession).toHaveBeenCalledWith('model-a', true, process.cwd(), undefined, undefined);
     expect(state.metaById.get('created-id')).toMatchObject({ kind: 'agent', name: 'New name', parentSessionId: knownId });
     expect(broadcastGlobalEvent).toHaveBeenCalledWith({ type: 'session.listChanged', data: { reason: 'created', sessionId: 'created-id' } });
+    // spec-new-session-context-cap A6: a capped new session reports its cap.
+    vi.mocked(sessionState.ensureSession).mockImplementationOnce(async () => {
+      state.cwdById.set('capped-id', process.cwd());
+      state.metaById.set('capped-id', { contextBudgetTokens: 400_000 } as SessionMeta);
+      return 'capped-id';
+    });
+    const capped = await postJson('/sessions', { cwd: process.cwd(), model: 'model-a' });
+    expect(await capped.json()).toMatchObject({ sessionId: 'capped-id', contextBudgetTokens: 400_000 });
   });
 
   it('creates a session with plugin directories, persisting them to meta and passing them to the SDK create', async () => {
@@ -707,7 +715,14 @@ describe('sessions route harness', () => {
     expect(await res.json()).toEqual({ ok: true, sessionId: 'fork-id', cwd: process.cwd(), name: '[fork] Parent', model: 'model-a' });
     expect(sessionManager.forkSession).toHaveBeenCalledWith(knownId, 'evt-1');
     expect(setSessionMeta).toHaveBeenCalledWith('fork-id', expect.objectContaining({ name: '[fork] Parent', folder: 'Work', parentSessionId: knownId, kind: 'interactive' }));
+    expect(setSessionMeta.mock.calls.at(-1)![1]).not.toHaveProperty('contextBudgetTokens');
     expect(broadcastGlobalEvent).toHaveBeenCalledWith({ type: 'session.listChanged', data: { reason: 'forked', sessionId: 'fork-id', parentId: knownId } });
+  });
+
+  it('a fork inherits the parent context cap (spec-new-session-context-cap A3)', async () => {
+    state.metaById.get(knownId)!.contextBudgetTokens = 400_000;
+    expect((await postJson('/sessions/known/fork', {})).status).toBe(200);
+    expect(setSessionMeta).toHaveBeenLastCalledWith('fork-id', expect.objectContaining({ contextBudgetTokens: 400_000 }));
   });
 
   it('answers a refused fork with a conflict and the refusal message', async () => {

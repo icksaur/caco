@@ -329,3 +329,38 @@ describe('tool pins win over every defer (spec-tool-pins A3)', () => {
     expect(active.excludedTools).not.toContain(MCP_B);
   });
 });
+
+describe('new-session context cap at create (spec-new-session-context-cap A2)', () => {
+  const opus = {
+    id: 'opus-x', name: 'Opus X',
+    capabilities: { limits: { max_prompt_tokens: 1_000_000, max_context_window_tokens: 1_000_000 } },
+    billing: { tokenPrices: { inputPrice: 400, outputPrice: 2000, cachePrice: 20, batchSize: 1_000_000 } },
+  };
+  async function createWith(config: Record<string, unknown>, sessionId?: string) {
+    const mgr = await makeManager();
+    (mgr as unknown as { cachedModels: unknown[] }).cachedModels = [opus];
+    mgr.sharedClient = sdk.fakeClient;
+    const writes: Array<Record<string, unknown>> = [];
+    storage.updateSessionMeta.mockImplementation(((_id: string, mutate: (m: Record<string, unknown>) => void) => { const m: Record<string, unknown> = {}; mutate(m); writes.push(m); return true; }) as never);
+    await (mgr.create as unknown as (cwd: string, c: unknown, id?: string) => Promise<string>)('/tmp/cap', { toolFactory: () => [], ...config }, sessionId);
+    const args = (sdk.fakeClient.createSession.mock.calls.at(-1) as unknown as [{ infiniteSessions?: { backgroundCompactionThreshold: number } }])[0];
+    return { infinite: args.infiniteSessions, budget: writes.find(w => 'contextBudgetTokens' in w)?.contextBudgetTokens };
+  }
+
+  it('a new session on an expensive-to-rebuild model starts capped, in the SDK and in meta', async () => {
+    const r = await createWith({ model: 'opus-x', newSessionCapFraction: 0.4 });
+    expect(r.infinite).toEqual({ backgroundCompactionThreshold: 0.4 });
+    expect(r.budget).toBe(400_000);
+  });
+
+  it('no cap without the fraction, for an unknown model, or when reopening an existing id', async () => {
+    for (const r of [
+      await createWith({ model: 'opus-x' }),
+      await createWith({ model: 'unknown-model', newSessionCapFraction: 0.4 }),
+      await createWith({ model: 'opus-x', newSessionCapFraction: 0.4 }, 'existing-id'),
+    ]) {
+      expect(r.infinite).toBeUndefined();
+      expect(r.budget).toBeUndefined();
+    }
+  });
+});

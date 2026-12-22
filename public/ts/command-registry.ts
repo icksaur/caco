@@ -33,6 +33,7 @@ export const BUILTIN_COMMANDS: ReadonlyArray<{ name: string; description: string
   { name: 'caco.session-fork', description: 'Fork session into a new side conversation (inherits history)' },
   { name: 'caco.session-compact', description: 'Force context compaction (optionally add text to focus the summary)' },
   { name: 'caco.session-context-window', description: 'Cap session context window (compact earlier to cut cost)' },
+  { name: 'caco.context-window-default', description: 'Default context cap for new sessions on expensive models (share of the window, or off)' },
   { name: 'caco.session-effort', description: 'Set reasoning effort for models that support it' },
   { name: 'caco.plugin-directory', description: 'Load Open Plugins directories into this session only (no argument shows current)' },
   { name: 'caco.pin-mcp-tool', description: 'Keep an MCP tool loaded in every session (no argument lists pins and most re-enabled tools)' },
@@ -431,6 +432,62 @@ registerBuiltin('caco.session-context-window', async (arg) => {
     items.sort((a, b) => Number(a.id) - Number(b.id));
   }
   items.push({ id: 'default', label: 'SDK default (~80%)', description: current === null ? 'current' : 'clear cap' });
+  return items;
+});
+
+/** Parse a `/caco.context-window-default` argument: `40%`, `40`, `0.4`, `off`,
+ *  `default`. Returns a fraction, 0 for off, null for "built-in default", or
+ *  undefined when invalid (spec-new-session-context-cap). Pure. */
+export function parseCapFraction(arg: string): number | null | undefined {
+  const t = arg.trim().toLowerCase();
+  if (t === 'default' || t === 'reset') return null;
+  if (t === 'off' || t === 'none' || t === 'full' || t === '0' || t === '0%') return 0;
+  const m = /^(\d+(?:\.\d+)?)\s*(%?)$/.exec(t);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const f = m[2] === '%' || n > 1 ? n / 100 : n;
+  return f >= 0.05 && f <= 0.9 ? f : undefined;
+}
+
+const DEFAULT_CAP_FRACTION = 0.4;
+
+async function setCapDefault(value: number | null): Promise<void> {
+  try {
+    const res = await fetch('/api/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contextWindowDefault: value }),
+    });
+    if (!res.ok) { showToast('Failed to set the context window default'); return; }
+    const f = value ?? DEFAULT_CAP_FRACTION;
+    const msg = f === 0
+      ? 'New sessions start with the full window. Existing sessions are unchanged.'
+      : `New sessions on expensive models start capped at ${Math.round(f * 100)}% of the window. Existing sessions are unchanged.`;
+    showToast(msg, { type: 'success', autoHideMs: 5000 });
+  } catch (e) {
+    showToast(`Failed to set the context window default: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+registerBuiltin('caco.context-window-default', async (arg) => {
+  const v = arg.trim() === '' ? null : parseCapFraction(arg);
+  if (v === undefined) { showToast('Usage: /caco.context-window-default 40% (5-90%), off, or default'); return; }
+  await setCapDefault(v);
+}, async () => {
+  let current: number = DEFAULT_CAP_FRACTION;
+  try {
+    const res = await fetch('/api/preferences');
+    if (res.ok) {
+      const p = await res.json() as { contextWindowDefault?: number };
+      if (typeof p.contextWindowDefault === 'number') current = p.contextWindowDefault;
+    }
+  } catch { /* show the built-in default as current */ }
+  const items: PopupItem[] = [0.2, 0.4, 0.6, 0.8].map(f => ({
+    id: `${Math.round(f * 100)}%`,
+    label: `${Math.round(f * 100)}%${f === DEFAULT_CAP_FRACTION ? ' (default)' : ''}`,
+    description: current === f ? 'current' : 'of the window',
+  }));
+  items.push({ id: 'off', label: 'Off (full window)', description: current === 0 ? 'current' : 'no cap for new sessions' });
   return items;
 });
 

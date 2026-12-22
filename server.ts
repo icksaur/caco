@@ -60,6 +60,7 @@ import { getInstanceIdentity } from './src/instance-identity.js';
 import { registerUsageSink } from './src/usage-metrics.js';
 import { appendUsageRecord } from './src/usage-store.js';
 import { initRunawaySafety, setSafetyLimitsProvider, resolveSafetyLimits, onBreakerChange } from './src/dispatch-admission.js';
+import { initTurnLedger } from './src/turn-ledger.js';
 import { backfillIfAbsent } from './src/tool-enable-stats.js';
 import { setSafetyNoticeDeps } from './src/safety-notice.js';
 import { STORAGE_ROOT } from './src/storage-paths.js';
@@ -418,6 +419,7 @@ async function start(): Promise<void> {
     activityVersion.bump();
   });
   initRunawaySafety(join(STORAGE_ROOT, 'safety'));
+  initTurnLedger(join(STORAGE_ROOT, 'metrics', 'turns'));
   // Tool pins (spec-tool-pins): seed re-enable counts from history once, in the background.
   setTimeout(() => { void backfillIfAbsent().then(n => { if (n) console.log(`[TOOL-STATS] backfilled ${n} enable calls`); }); }, 5000).unref();
   

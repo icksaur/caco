@@ -421,6 +421,7 @@ Returns: `{ ok: true }`
 - `GET /api/usage/hourly` - Hourly-bucketed token/cost usage over a day window
 - `GET /api/usage/daily` - Daily (UTC day) usage buckets, default 30 days
 - `GET /api/usage/records` - Raw usage records over a time window
+- `GET /api/usage/attribution/breaker` - Who spent the cost breaker's rolling hour, and its last trip: top 3 sessions with cache-write credits and "coincided with" hints ([spec-cost-attribution-and-defer-ab](docs/spec-cost-attribution-and-defer-ab.md))
 
 **GET /api/preferences**
 

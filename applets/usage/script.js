@@ -199,13 +199,112 @@ async function loadUsage() {
   }
 }
 
+const HINT_LABELS = {
+  idle: 'idle >5 min',
+  tools: 'tool set changed',
+  first: 'first turn',
+  resume: 'resumed',
+  recreate: 'recreated',
+  'mcp-reload': 'MCP reload',
+  'model-switch': 'model switch',
+  compaction: 'compaction',
+  unknown: 'no known cause',
+};
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtTime(iso) {
+  return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/** One session row: title, credits, then models, turns, cache-write credits
+ *  and the hints those writes coincided with. Hints overlap, so they are
+ *  listed, never summed. */
+function attrRow(rank, s) {
+  const name = s.title || s.sessionId.slice(0, 8);
+  const hints = Object.entries(s.hints || {})
+    .filter(([, c]) => c > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([h, c]) => `${HINT_LABELS[h] || h} ${fmtCredits(c)}`);
+  const sub = [
+    s.models && s.models.length ? s.models.join(', ') : null,
+    `${s.turns} call${s.turns === 1 ? '' : 's'}${s.subAgentTurns ? ` (${s.subAgentTurns} sub-agent)` : ''}`,
+    s.writeCredits > 0 ? `cache writes ${fmtCredits(s.writeCredits)} cr` : null,
+    hints.length ? `coincided with: ${hints.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+  return `<div class="usage-attr-row">
+    <span class="usage-attr-rank">${rank}</span>
+    <span class="usage-attr-name"><a href="?session=${encodeURIComponent(s.sessionId)}" target="_top" title="caco-session:${esc(s.sessionId)}">${esc(name)}</a></span>
+    <span class="usage-attr-cr">${fmtCredits(s.credits)} cr</span>
+    <span class="usage-attr-sub">${esc(sub)}</span>
+  </div>`;
+}
+
+function attrFoot(a) {
+  const parts = [];
+  if (a.others && a.others.sessions > 0) parts.push(`${a.others.sessions} other session${a.others.sessions === 1 ? '' : 's'} ${fmtCredits(a.others.credits)} cr`);
+  if (a.unattributedCredits > 0) parts.push(`unattributed ${fmtCredits(a.unattributedCredits)} cr`);
+  if (a.estimatedCredits > 0) parts.push(`estimated ${fmtCredits(a.estimatedCredits)} cr`);
+  if (a.sdkAiuCredits > 0) parts.push(`from SDK billing ${fmtCredits(a.sdkAiuCredits)} cr`);
+  return parts.length ? `<div class="usage-attr-foot">${esc(parts.join(' · '))}</div>` : '';
+}
+
+function renderAttribution(p) {
+  const hourEl = el('usage-attr-hour');
+  const tripEl = el('usage-attr-trip');
+  const limit = p.limits && p.limits.perHour;
+  const total = p.hour.totalCredits;
+  const pct = limit > 0 ? Math.min(100, (total / limit) * 100) : 0;
+  const level = pct >= 100 ? 'over' : pct >= 70 ? 'warn' : '';
+  const status = p.latched ? ` · breaker tripped ${fmtTime(p.trippedAt)}` : '';
+  hourEl.innerHTML = `
+    <div class="usage-attr-head">
+      <span class="usage-attr-title">Last hour</span>
+      <span class="usage-attr-total ${p.latched ? 'over' : ''}">${fmtCredits(total)}${limit > 0 ? ` / ${fmtCredits(limit)}` : ''} cr${esc(status)}</span>
+    </div>
+    ${limit > 0 ? `<div class="usage-attr-meter"><div class="${level}" style="width:${pct.toFixed(1)}%"></div></div>` : ''}
+    ${p.hour.top.length ? p.hour.top.map((s, i) => attrRow(i + 1, s)).join('') : '<div class="usage-attr-foot">No spend in the last hour.</div>'}
+    ${attrFoot(p.hour)}`;
+
+  const t = p.lastTrip;
+  if (t) {
+    const crossing = t.crossing && t.crossing.sessionId
+      ? ` · crossed by ${esc((t.top.find(s => s.sessionId === t.crossing.sessionId) || {}).title || t.crossing.sessionId.slice(0, 8))} (${fmtCredits(t.crossing.credits)} cr)`
+      : '';
+    tripEl.innerHTML = `
+      <div class="usage-attr-head">
+        <span class="usage-attr-title">Last trip</span>
+        <span class="usage-attr-total">${esc(fmtTime(t.at))} · ${esc(t.window)} window · ${fmtCredits(t.totalCredits)} cr${crossing}</span>
+      </div>
+      ${t.top.map((s, i) => attrRow(i + 1, s)).join('')}
+      ${attrFoot(t)}`;
+    tripEl.style.display = 'block';
+  } else {
+    tripEl.style.display = 'none';
+  }
+  el('usage-attr').style.display = 'grid';
+}
+
+async function loadAttribution() {
+  try {
+    const res = await fetch('api/usage/attribution/breaker');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    renderAttribution(await res.json());
+  } catch {
+    el('usage-attr').style.display = 'none';
+  }
+}
+
 function init() {
-  el('usage-refresh').addEventListener('click', loadUsage);
+  el('usage-refresh').addEventListener('click', () => { loadUsage(); loadAttribution(); });
   for (const btn of document.querySelectorAll('.usage-view')) {
     btn.addEventListener('click', () => { setView(btn.dataset.view); loadUsage(); });
   }
   setView(readView());
   loadUsage();
+  loadAttribution();
 }
 
 if (document.readyState === 'loading') {

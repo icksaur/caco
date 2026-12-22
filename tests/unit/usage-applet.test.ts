@@ -18,6 +18,19 @@ const daily = { buckets: [
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+const attrBase = { window: 'hour', from: '', to: '', others: { sessions: 2, credits: 30 }, unattributedCredits: 5, sdkAiuCredits: 0, estimatedCredits: 4 };
+const attribution = {
+  latched: false,
+  limits: { perHour: 5000, perDay: 30000 },
+  hour: { ...attrBase, totalCredits: 4200, top: [
+    { sessionId: 'aaaaaaaa-1', title: 'Zephyr <inbound>', credits: 2100, turns: 12, subAgentTurns: 2, models: ['claude-opus'], writeCredits: 1700, hints: { idle: 900, tools: 870 }, ledgerCredits: 2100 },
+    { sessionId: 'bbbbbbbb-2', credits: 1200, turns: 8, subAgentTurns: 0, models: [], writeCredits: 0, hints: {}, ledgerCredits: 1200 },
+  ] },
+  lastTrip: { ...attrBase, window: 'hour', totalCredits: 5010, at: '2026-12-22T18:00:00.000Z', crossing: { sessionId: 'aaaaaaaa-1', credits: 300 }, top: [
+    { sessionId: 'aaaaaaaa-1', title: 'Zephyr', credits: 3000, turns: 20, subAgentTurns: 0, models: [], writeCredits: 0, hints: {}, ledgerCredits: 3000 },
+  ] },
+};
+
 const store = new Map<string, string>();
 const memoryStorage = {
   getItem: (k: string) => store.get(k) ?? null,
@@ -31,7 +44,7 @@ async function boot(saved?: string) {
   vi.stubGlobal('localStorage', memoryStorage);
   memoryStorage.clear();
   if (saved !== undefined) memoryStorage.setItem('caco:usage:view', saved);
-  fetchMock = vi.fn(async (url: string) => ({ ok: true, json: async () => (url.includes('daily') ? daily : hourly) }));
+  fetchMock = vi.fn(async (url: string) => ({ ok: true, json: async () => (url.includes('attribution') ? attribution : url.includes('daily') ? daily : hourly) }));
   vi.stubGlobal('fetch', fetchMock);
   new Function(script)();
   await new Promise(r => setTimeout(r, 0));
@@ -86,11 +99,52 @@ describe('usage applet views', () => {
     expect(bars()).toHaveLength(2);
   });
 
-  it('refresh reloads the current view', async () => {
+  it('refresh reloads the current view and the attribution', async () => {
     await boot('30d');
     document.getElementById('usage-refresh')!.click();
     await new Promise(r => setTimeout(r, 0));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenLastCalledWith('api/usage/daily?days=30');
+    const urls = fetchMock.mock.calls.map(c => c[0]);
+    expect(urls.filter(u => u === 'api/usage/daily?days=30')).toHaveLength(2);
+    expect(urls.filter(u => u === 'api/usage/attribution/breaker')).toHaveLength(2);
+  });
+});
+
+describe('usage applet breaker attribution (spec-cost-attribution)', () => {
+  beforeEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows the last hour against the limit with the top sessions, hints and footnotes', async () => {
+    await boot();
+    const hour = document.getElementById('usage-attr-hour')!;
+    expect(document.getElementById('usage-attr')!.style.display).toBe('grid');
+    expect(hour.textContent).toContain('4,200 / 5,000 cr');
+    const rows = hour.querySelectorAll('.usage-attr-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector('a')!.textContent).toBe('Zephyr <inbound>');
+    expect(rows[0].querySelector('a')!.getAttribute('href')).toBe('?session=aaaaaaaa-1');
+    expect(rows[0].textContent).toContain('coincided with: idle >5 min 900, tool set changed 870');
+    expect(rows[0].textContent).toContain('12 calls (2 sub-agent)');
+    expect(rows[1].querySelector('a')!.textContent).toBe('bbbbbbbb');
+    expect(hour.textContent).toContain('2 other sessions 30.0 cr');
+    expect(hour.textContent).toContain('unattributed 5.0 cr');
+    expect(hour.querySelector('.usage-attr-meter > div')!.className).toBe('warn');
+  });
+
+  it('shows the last trip with the crossing session, and hides it when there is none', async () => {
+    await boot();
+    const trip = document.getElementById('usage-attr-trip')!;
+    expect(trip.style.display).toBe('block');
+    expect(trip.textContent).toContain('crossed by Zephyr (300 cr)');
+    attribution.lastTrip = null as never;
+    await boot();
+    expect(document.getElementById('usage-attr-trip')!.style.display).toBe('none');
+  });
+
+  it('hides the panels when the attribution route fails', async () => {
+    document.body.innerHTML = html;
+    vi.stubGlobal('localStorage', memoryStorage);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('attribution') ? { ok: false, status: 500 } : { ok: true, json: async () => hourly })));
+    new Function(script)();
+    await new Promise(r => setTimeout(r, 0));
+    expect(document.getElementById('usage-attr')!.style.display).toBe('none');
   });
 });

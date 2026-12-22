@@ -14,10 +14,12 @@ import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
 import { renameWithRetry } from './fs-retry.js';
 import { join } from 'path';
 import { AutoTurnBudget, type AutoTurnLimits, type AutoTurnSnapshot } from './auto-turn-budget.js';
-import { CostBreaker, DEFAULT_DISPATCH_ESTIMATE, priceTurn, type BreakerLimits, type BreakerSnapshot, type BreakerState } from './cost-breaker.js';
+import { CostBreaker, DEFAULT_DISPATCH_ESTIMATE, priceTurnDetailed, type BreakerLimits, type BreakerSnapshot, type BreakerState, type ChargeSource, type WindowAttribution } from './cost-breaker.js';
 import { setSafetyNotice, clearSafetyNotice, setBreakerLatchedProvider } from './safety-notice.js';
 import { extractProperty } from './sdk-normalizer.js';
 import type { PricedModel } from './usage-metrics.js';
+import { appendTurnSpend, type TurnSpend } from './turn-ledger.js';
+import { takeTurnSignals } from './turn-signals.js';
 
 export type DispatchKind = 'human' | 'auto';
 
@@ -116,12 +118,41 @@ export const breaker = new CostBreaker({
   now: () => now(),
   limits: () => { const l = limitsProvider(); return { perHour: l.perHour, perDay: l.perDay }; },
   persist: persistBreaker,
+  onAccepted: c => {
+    if (!c.sessionId) return;
+    const detail = pendingDetail?.() ?? {};
+    appendTurnSpend({
+      ts: new Date(now()).toISOString(),
+      sessionId: c.sessionId,
+      credits: Math.round(c.credits * 10_000) / 10_000,
+      source: c.source ?? 'tokens',
+      ...(c.turnId && { turnId: c.turnId }),
+      ...detail,
+    });
+  },
   onTrip: s => {
     safetyLog(`layer=4 cost breaker tripped (${s.window} window): hour=${s.hourCredits} day=${s.dayCredits} credits, limits ${s.limits.perHour}/h ${s.limits.perDay}/day`);
+    const a = s.history.lastTripAttribution;
+    if (a) safetyLog(`layer=4 trip attribution: ${formatAttribution(a)}`);
     breakerListener?.(s);
   },
 });
 setBreakerLatchedProvider(() => breaker.state().latched);
+
+/** Ledger fields for the charge being recorded, computed only if the breaker
+ *  accepts it (a deduplicated repeat must not consume the session's signals). */
+let pendingDetail: (() => Partial<TurnSpend>) | null = null;
+
+function formatAttribution(a: WindowAttribution): string {
+  const top = a.top.map(t => `${t.sessionId.slice(0, 8)}=${t.credits}`).join(' ');
+  const crossing = a.crossing ? ` crossing=${a.crossing.sessionId.slice(0, 8) || '?'}:${a.crossing.credits}` : '';
+  return `total=${a.totalCredits} top: ${top || 'none'} others=${a.others.credits} (${a.others.sessions}) unattributed=${a.unattributedCredits} estimated=${a.estimatedCredits}${crossing}`;
+}
+
+/** Who spent the breaker's rolling hour or day (usage applet). */
+export function breakerAttribution(window: 'hour' | 'day' = 'hour'): WindowAttribution {
+  return breaker.attributionFor(window);
+}
 
 /**
  * Restore persisted state from `dir` and persist there from now on. Call at
@@ -241,9 +272,18 @@ export function autoTurns1h(sessionId: string): number {
 const lastPriced = new Map<string, number>();
 
 /** Feed one priced turn into the breaker (live `assistant.usage`). */
-export function recordTurnSpend(sessionId: string, turnId: string | null, credits: number): void {
+export function recordTurnSpend(
+  sessionId: string,
+  turnId: string | null,
+  credits: number,
+  source: ChargeSource = 'tokens',
+  detail?: () => Partial<TurnSpend>,
+): void {
   if (credits > 0) lastPriced.set(sessionId, credits);
-  if (breaker.record(turnId, credits)) setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO);
+  pendingDetail = detail ?? null;
+  let tripped: boolean;
+  try { tripped = breaker.record(turnId, credits, { sessionId, source }); } finally { pendingDetail = null; }
+  if (tripped) setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO);
 }
 
 function tokens(v: unknown): number {
@@ -275,26 +315,45 @@ export function recordUsageEvent(sessionId: string, event: { id?: unknown; data?
   const cached = tokens(prop('cacheReadTokens'));
   const output = tokens(prop('outputTokens'));
   const id = typeof event.id === 'string' && event.id ? event.id : null;
+  const rawModel = prop<string>('model');
+  const model = typeof rawModel === 'string' && rawModel ? rawModel : null;
+  const rawInitiator = prop<unknown>('initiator');
+  const initiator = rawInitiator === 'sub-agent' || rawInitiator === 'mcp-sampling' ? rawInitiator : 'root';
+  const cacheWrite = prop<unknown>('cacheWriteTokens');
+  const writeTokens = typeof cacheWrite === 'number' && Number.isFinite(cacheWrite) && cacheWrite >= 0 ? Math.floor(cacheWrite) : undefined;
+  const signals = () => takeTurnSignals(sessionId, { root: initiator === 'root', model, now: now() });
   if (input === 0 && cached === 0 && output === 0) {
     const billed = sdkBilledCredits(prop<{ totalNanoAiu?: unknown }>('copilotUsage')?.totalNanoAiu);
     if (billed === null) return false;
-    recordTurnSpend(sessionId, id, billed);
+    recordTurnSpend(sessionId, id, billed, 'sdk-aiu', () => ({
+      ...(model && { model }), initiator, ...signals(),
+    }));
     return true;
   }
-  const model = prop<string>('model');
-  const credits = priceTurn({
-    model: typeof model === 'string' && model ? model : null,
+  const { credits, rates } = priceTurnDetailed({
+    model,
     freshInputTokens: Math.max(0, input - cached),
     cachedTokens: cached,
     outputTokens: output,
   }, models);
-  recordTurnSpend(sessionId, id, credits);
+  recordTurnSpend(sessionId, id, credits, 'tokens', () => ({
+    ...(model && { model }),
+    initiator,
+    inputTokens: input,
+    cacheReadTokens: cached,
+    outputTokens: output,
+    ...(writeTokens !== undefined && {
+      cacheWriteTokens: writeTokens,
+      writeCredits: Math.round(writeTokens * rates.input / 1_000_000 * 10_000) / 10_000,
+    }),
+    ...signals(),
+  }));
   return true;
 }
 
 /** A dispatch reached the SDK but reported no usage: count an estimate. */
 export function recordDispatchEstimate(sessionId: string): void {
-  if (breaker.record(null, lastPriced.get(sessionId) ?? DEFAULT_DISPATCH_ESTIMATE)) setSafetyNotice(sessionId, 4, BREAKER_MESSAGE_AUTO);
+  recordTurnSpend(sessionId, null, lastPriced.get(sessionId) ?? DEFAULT_DISPATCH_ESTIMATE, 'estimate');
 }
 
 export function allowHumanTurns(): { changed: boolean; state: BreakerState } {

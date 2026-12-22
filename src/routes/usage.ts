@@ -4,6 +4,7 @@
  *   GET /api/usage/hourly?days=N      → { from, to, buckets: HourlyBucket[] }
  *   GET /api/usage/daily?days=N       → { from, to, days, buckets: DailyBucket[] } (UTC days, default 30)
  *   GET /api/usage/records?from&to&limit → { from, to, records } | 400
+ *   GET /api/usage/attribution/breaker → who spent the breaker's live hour and its last trip
  *
  * Query parsing is pure + exported (parseHourlyQuery/parseRecordsQuery) so the
  * clamp/validation contract is unit-testable without a live Express app.
@@ -12,6 +13,43 @@
 import { Router, Request, Response } from 'express';
 import { aggregateHourly, aggregateDaily, dailyWindow, readUsageRecords, type HourlyBucket, type DailyBucket } from '../usage-store.js';
 import type { UsageRecord } from '../usage-metrics.js';
+import { breakerAttribution, breakerState } from '../dispatch-admission.js';
+import { readTurnSpends } from '../turn-ledger.js';
+import { enrichAttribution, type AttributionView } from '../spend-attribution.js';
+import { getSessionMeta } from '../session-meta-store.js';
+import { sessionManager } from '../session-manager.js';
+import type { BreakerLimits, WindowAttribution } from '../cost-breaker.js';
+
+function sessionTitle(sessionId: string): string | undefined {
+  const meta = getSessionMeta(sessionId);
+  return meta?.name?.trim() || sessionManager.getCachedSummary(sessionId)?.trim() || meta?.autoName?.trim() || undefined;
+}
+
+function view(a: WindowAttribution): AttributionView {
+  // The breaker counts the whole minute bucket containing `from`, through `to` inclusive.
+  const lines = readTurnSpends(Math.floor(Date.parse(a.from) / 60_000) * 60_000, Date.parse(a.to) + 1);
+  return enrichAttribution(a, lines, sessionTitle);
+}
+
+export interface BreakerAttributionPayload {
+  latched: boolean;
+  trippedAt?: string;
+  limits: BreakerLimits;
+  hour: AttributionView;
+  lastTrip: (AttributionView & { at: string }) | null;
+}
+
+export function getBreakerAttributionPayload(): BreakerAttributionPayload {
+  const s = breakerState();
+  const trip = s.history.lastTripAttribution;
+  return {
+    latched: s.latched,
+    ...(s.trippedAt && { trippedAt: s.trippedAt }),
+    limits: s.limits,
+    hour: view(breakerAttribution('hour')),
+    lastTrip: trip && s.history.lastTripAt ? { ...view(trip), at: s.history.lastTripAt } : null,
+  };
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 90;
@@ -121,6 +159,10 @@ router.get('/usage/records', (req: Request, res: Response) => {
     return;
   }
   res.json(payload);
+});
+
+router.get('/usage/attribution/breaker', (_req: Request, res: Response) => {
+  res.json(getBreakerAttributionPayload());
 });
 
 export { router };

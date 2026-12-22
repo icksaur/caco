@@ -55,6 +55,7 @@ function policyKeys(): ReadonlySet<string> {
 }
 import { getNowActiveSeconds, getLastUsedActiveSeconds, stampToolUsage, DEFER_STALE_THRESHOLD_ACTIVE_SECONDS, COLD_RESUME_STALE_MS } from './tool-usage-store.js';
 import { getToolsUsed, setDeferredDefsProvider, recordCompaction } from './session-throughput.js';
+import { noteCompaction, noteExclusionsSet, noteRecreated } from './turn-signals.js';
 import { computeDeferredReminder, clearDeferredReminder } from './deferred-reminder-store.js';
 import { isHerdParent } from './herd.js';
 import { AUTO_CONTINUE_CAP } from './auto-continue.js';
@@ -1206,6 +1207,8 @@ export class SessionManager {
       lastUsedAt: Date.now(),
     });
     this.sessionCache.set(session.sessionId, { cwd, summary: null });
+    noteExclusionsSet(session.sessionId, seededExclusions);
+    noteRecreated(session.sessionId, 'create');
     activityVersion.bump();
     
     ensureSessionMeta(session.sessionId);
@@ -1751,6 +1754,10 @@ export class SessionManager {
       excludedTools: seededExclusions,
       lastUsedAt: Date.now(),
     });
+    noteExclusionsSet(sessionId, seededExclusions);
+    noteRecreated(sessionId, config.mcpServersOverride !== undefined ? 'mcp-reload'
+      : config.modelOverride ? 'model-switch'
+      : config.warmRecreate ? 'warm-recreate' : 'resume');
     
     // Evict oldest inactive sessions if over the limit
     const tEvict0 = performance.now();
@@ -2365,6 +2372,11 @@ export class SessionManager {
     return this.sessionCache.get(sessionId)?.cwd || null;
   }
 
+  /** The workspace summary from the session cache, or null. */
+  getCachedSummary(sessionId: string): string | null {
+    return this.sessionCache.get(sessionId)?.summary || null;
+  }
+
   getSessionModel(sessionId: string): string | null {
     return readModelFromEvents(sessionId);
   }
@@ -2518,6 +2530,7 @@ export class SessionManager {
     // every turn; compaction ends that, so reset the forward base (spec-workflow-savings-model
     // item 4). Manual seam — a standalone RPC outside the dispatch event loop.
     recordCompaction(sessionId);
+    noteCompaction(sessionId);
     clearDeferredReminder(sessionId);
     return { tokensRemoved: result.tokensRemoved, messagesRemoved: result.messagesRemoved };
   }
@@ -3421,7 +3434,10 @@ export class SessionManager {
     if (!active) return { success: false, error: 'session is not active' };
     try {
       const result = await active.session.rpc.options.update({ excludedTools: excluded });
-      if (result.success) active.excludedTools = excluded;
+      if (result.success) {
+        active.excludedTools = excluded;
+        noteExclusionsSet(sessionId, excluded);
+      }
       return { success: result.success };
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : String(e) };

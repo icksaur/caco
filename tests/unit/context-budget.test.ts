@@ -84,6 +84,12 @@ describe('new-session context cap (spec-new-session-context-cap A1)', () => {
     expect(newSessionBudget(1_050_000, 100, 0.4)).toBeUndefined();
     expect(newSessionBudget(272_000, 200, 0.4)).toBeUndefined();
   });
+  it('never caps a new session below 200k: such a model starts uncapped', () => {
+    expect(newSessionBudget(272_000, 1000, 0.4)).toBeUndefined();
+    expect(newSessionBudget(1_000_000, 400, 0.2)).toBe(200_000);
+    expect(newSessionBudget(936_000, 200, 0.2)).toBeUndefined();
+    expect(newSessionBudget(1_000_000, 400, 0.15)).toBeUndefined();
+  });
   it('skips unknown windows or prices and an off or invalid fraction', () => {
     expect(newSessionBudget(0, 400, 0.4)).toBeUndefined();
     expect(newSessionBudget(1_000_000, undefined, 0.4)).toBeUndefined();

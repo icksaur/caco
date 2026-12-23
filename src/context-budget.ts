@@ -64,6 +64,9 @@ export function thresholdForBudget(
 export const DEFAULT_NEW_SESSION_CAP_FRACTION = 0.4;
 /** A model qualifies when one full-window cache rebuild costs at least this many credits. */
 export const CAP_FULL_REBUILD_CREDITS = 150;
+/** A default cap that would land below this many tokens is not applied: the
+ *  session starts uncapped, and its user owns the cost of that model. */
+export const MIN_NEW_SESSION_CAP_TOKENS = 200_000;
 /** A cache write costs this multiple of the input price (observed on Anthropic models). */
 export const CACHE_WRITE_INPUT_MULTIPLIER = 1.25;
 /** Valid default fractions; 0 turns the default off. */
@@ -77,14 +80,16 @@ export function fullRebuildCredits(windowTokens: number, inputPerMtok: number): 
 
 /**
  * The context budget a NEW session starts with, or undefined when it should start
- * uncapped: unknown window or price, fraction off, or a model cheap enough to
- * rebuild at full size. Rounded to the nearest 1,000 tokens.
+ * uncapped: unknown window or price, fraction off, a model cheap enough to
+ * rebuild at full size, or a cap that would fall below 200k tokens. Rounded to
+ * the nearest 1,000 tokens.
  */
 export function newSessionBudget(windowTokens: number, inputPerMtok: number | undefined, fraction: number): number | undefined {
   if (!(windowTokens > 0) || !(inputPerMtok !== undefined && inputPerMtok > 0)) return undefined;
   if (!(fraction >= MIN_CAP_FRACTION && fraction <= MAX_CAP_FRACTION)) return undefined;
   if (fullRebuildCredits(windowTokens, inputPerMtok) < CAP_FULL_REBUILD_CREDITS) return undefined;
-  return Math.round((fraction * windowTokens) / 1000) * 1000;
+  const budget = Math.round((fraction * windowTokens) / 1000) * 1000;
+  return budget >= MIN_NEW_SESSION_CAP_TOKENS ? budget : undefined;
 }
 
 /** A stored `contextWindowDefault` preference value, or null when invalid. */

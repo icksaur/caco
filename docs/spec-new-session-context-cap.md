@@ -43,17 +43,25 @@ For a model with window `W` tokens and input price `P` credits per million token
 
     fullRebuildCredits = W / 1,000,000 x P x 1.25
 
-A new session gets a cap when `fullRebuildCredits >= 150`. Catalog today:
+A new session gets a cap when `fullRebuildCredits >= 150` **and** the cap would be at
+least 200k tokens. A model whose cap would land below 200k starts uncapped: a smaller
+working context hurts more than it saves, and users who pick those models own their
+cost. Catalog today:
 
 | Model | Window | Full rebuild | Capped | Cap at 40% |
 |---|---|---|---|---|
-| claude-opus-5.5 | 1M | ~500 cr | yes | 400k |
-| claude-sonnet-5.5 / 5 | 936k | ~234 cr | yes | 374k |
+| claude-opus-5.5 / 5.6 | 1M | ~500 cr | yes | 400k |
+| claude-sonnet-5.5 / 5 / 5.6 | 936k | ~234 cr | yes | 374k |
+| gpt-6-astra | 272k | ~340 cr | no (cap would be 109k) | |
+| gpt-6.2-astra / 6.3-astra | 272k | ~272 cr | no (cap would be 109k) | |
 | mai-code-2 | 1.05M | ~131 cr | no | |
-| GPT models | 200-272k | under 150 | no | |
+| other GPT models | 200-272k | under 150 | no | |
 
-The threshold (150 credits) and the write multiplier (1.25) are constants in
-`src/context-budget.ts`.
+The floor also applies to a lower default: at 20%, Opus caps at 200k and Sonnet
+(187k) starts uncapped.
+
+The threshold (150 credits), the floor (200k) and the write multiplier (1.25) are
+constants in `src/context-budget.ts`.
 
 ### The cap: a fraction of the window
 
@@ -114,7 +122,7 @@ resume.
 - I1. Default-cap logic never writes `contextBudgetTokens` for an existing session; only
   a new session's create, the fork copy, and an explicit `/caco.session-context-window`
   write it.
-- I2. Only a new, non-fork session on a known model whose full rebuild is at least 150
+- I2. Only a new, non-fork session on a known model whose cap is at least 200k tokens and whose full rebuild is at least 150
   credits gets the default.
 - I3. The stored budget and the threshold applied at create are the same value, so
   create and later resumes agree.

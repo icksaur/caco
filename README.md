@@ -120,7 +120,7 @@ To remove: `Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Star
 | `/caco.session-fork [message]` | Fork session into a new side conversation (inherits history) |
 | `/caco.session-compact` | Force context compaction |
 | `/caco.session-context-window [tokens]` | Cap session context window so it compacts earlier (cuts per-call cost); no arg opens a picker |
-| `/caco.context-window-default [40%\|off\|default]` | Default context cap for NEW sessions on models that are expensive to rebuild at a full window (today Opus and Sonnet): a share of the window, default 40%. Existing sessions are unchanged; raise one with `/caco.session-context-window`. No arg opens a picker |
+| `/caco.context-window-default [40%\|off\|default]` | Default context cap for NEW sessions on models that are expensive to rebuild at a full window (today Opus and Sonnet): a share of the window, default 40%, never below 200k (a model that would land lower starts uncapped). Existing sessions are unchanged; raise one with `/caco.session-context-window`. No arg opens a picker |
 | `/caco.session-effort` | Set reasoning effort level for models that support it (picker) |
 | `/caco.plugin-directory [paths\|clear]` | Load Open Plugins directories into this session only (never into `~/.copilot`); no arg shows the current list |
 | `/caco.pin-mcp-tool [tool]` | Keep an MCP tool loaded in every session, even when its server or the tool is deferred; no arg lists pins and the most re-enabled tools this month. Suggested in the message after a re-enable |
